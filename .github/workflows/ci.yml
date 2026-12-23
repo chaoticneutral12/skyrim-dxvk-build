@@ -427,8 +427,24 @@ jobs:
               return FALSE;
             }
 
-            BOOL SetMonitorDisplayMode(HMONITOR, const DEVMODEW*) {
+            BOOL SetMonitorDisplayMode(HMONITOR, DEVMODEW*) {
               return FALSE;
+            }
+
+            BOOL RestoreMonitorDisplayMode() { return FALSE; }
+
+            void GetWindowClientSize(HWND, UINT* pWidth, UINT* pHeight) {
+              if (pWidth) *pWidth = 0;
+              if (pHeight) *pHeight = 0;
+            }
+
+            void GetMonitorClientSize(HMONITOR, UINT* pWidth, UINT* pHeight) {
+              if (pWidth) *pWidth = 0;
+              if (pHeight) *pHeight = 0;
+            }
+
+            void GetMonitorRect(HMONITOR, RECT* pRect) {
+              if (pRect) *pRect = RECT{};
             }
           }
           EOF
