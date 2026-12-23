@@ -47,7 +47,7 @@ jobs:
             meson ninja-build clang lld \
             glslang-tools file \
             python3 python3-pip curl unzip git cmake pkg-config ca-certificates \
-            mingw-w64
+            mingw-w64-x86-64-dev
 
       - name: Cache Android NDK
         id: cache-ndk
