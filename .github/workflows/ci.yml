@@ -310,6 +310,45 @@ jobs:
                   1,
               )
               state_cache_cpp.write_text(txt, encoding="utf-8")
+
+          texture_cpp = Path("src/d3d9/d3d9_common_texture.cpp")
+          if texture_cpp.exists():
+              txt = texture_cpp.read_text(encoding="utf-8")
+              shared_block = (
+                  "    if (pSharedHandle) {\n"
+                  "      imageInfo.sharing.type = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_KMT_BIT;"
+              )
+              if shared_block not in txt:
+                  raise RuntimeError("D3D9 shared-handle block was not found")
+              txt = txt.replace(
+                  shared_block,
+                  "#ifdef _WIN32\n" + shared_block,
+                  1,
+              )
+              txt = txt.replace(
+                  "      // TODO: validate metadata?\n"
+                  "    }\n\n"
+                  "    if (m_mapping.ConversionFormatInfo.FormatType",
+                  "      // TODO: validate metadata?\n"
+                  "    }\n"
+                  "#else\n"
+                  "    if (pSharedHandle)\n"
+                  "      throw DxvkError(\"D3D9 shared textures are not supported on Android\");\n"
+                  "#endif\n\n"
+                  "    if (m_mapping.ConversionFormatInfo.FormatType",
+                  1,
+              )
+              export_start = "  void D3D9CommonTexture::ExportImageInfo() {\n"
+              export_end = "\n\n  Rc<DxvkImageView> D3D9CommonTexture::CreateView("
+              if export_start not in txt or export_end not in txt:
+                  raise RuntimeError("D3D9 shared-image metadata method was not found")
+              txt = txt.replace(export_start, export_start + "#ifdef _WIN32\n", 1)
+              before, after = txt.split(export_end, 1)
+              if not before.endswith("  }\n"):
+                  raise RuntimeError("Unexpected D3D9 metadata method ending")
+              before = before[:-4] + "#endif\n  }\n"
+              txt = before + export_end + after
+              texture_cpp.write_text(txt, encoding="utf-8")
           PY
 
           cat > src/util/util_luid.cpp << 'EOF'
@@ -470,7 +509,16 @@ jobs:
           #define WM_SIZE 0x0005
           #define SWP_NOACTIVATE 0x0010
           #define SWP_NOZORDER 0x0004
+          #define SWP_FRAMECHANGED 0x0020
+          #define SWP_SHOWWINDOW 0x0040
           #define SW_MINIMIZE 6
+          #define GWL_STYLE (-16)
+          #define GWL_EXSTYLE (-20)
+          #define WS_OVERLAPPEDWINDOW 0x00CF0000L
+          #define WS_EX_OVERLAPPEDWINDOW 0x00000300L
+          #define WS_VISIBLE 0x10000000L
+          #define WS_EX_TOPMOST 0x00000008L
+          #define HWND_TOPMOST ((HWND)(intptr_t)-1)
 
           struct GUID {
             uint32_t Data1;
@@ -635,6 +683,10 @@ jobs:
           inline LRESULT CallWindowProcW(WNDPROC, HWND, UINT, WPARAM, LPARAM) { return 0; }
           inline LRESULT CallWindowProcA(WNDPROC, HWND, UINT, WPARAM, LPARAM) { return 0; }
           inline BOOL SetWindowPos(HWND, HWND, INT, INT, INT, INT, UINT) { return FALSE; }
+          inline BOOL GetWindowRect(HWND, RECT*) { return FALSE; }
+          inline LONG GetWindowLongW(HWND, INT) { return 0; }
+          inline LONG SetWindowLongW(HWND, INT, LONG) { return 0; }
+          inline BOOL IsWindow(HWND) { return FALSE; }
           inline BOOL IsWindowVisible(HWND) { return FALSE; }
           inline BOOL ShowWindow(HWND, INT) { return FALSE; }
           inline BOOL IsIconic(HWND) { return FALSE; }
@@ -662,15 +714,7 @@ jobs:
           mv /tmp/android-win-shims/d3d9.h /tmp/android-win-shims/d3d9_sdk.h
           cat > /tmp/android-win-shims/d3d9.h << 'EOF'
           #pragma once
-          #ifndef _WIN32
-          #define DXVK_UNDEFINE_WIN32
-          #define _WIN32 1
-          #endif
           #include "d3d9_sdk.h"
-          #ifdef DXVK_UNDEFINE_WIN32
-          #undef _WIN32
-          #undef DXVK_UNDEFINE_WIN32
-          #endif
           EOF
 
           cat > /tmp/android-win-shims/d3dcommon.h << 'EOF'
@@ -688,6 +732,39 @@ jobs:
           #include "d3d9.h"
           EOF
           done
+
+          cat > /tmp/android-win-shims/dxgi.h << 'EOF'
+          #pragma once
+          #include "d3d9.h"
+          enum DXGI_FORMAT : uint32_t {
+            DXGI_FORMAT_UNKNOWN = 0,
+            DXGI_FORMAT_R16G16B16A16_FLOAT = 10,
+            DXGI_FORMAT_R10G10B10A2_UNORM = 24,
+            DXGI_FORMAT_R8G8B8A8_UNORM = 28,
+            DXGI_FORMAT_B8G8R8A8_UNORM = 87,
+            DXGI_FORMAT_B8G8R8X8_UNORM = 88,
+          };
+          struct DXGI_SAMPLE_DESC { UINT Count; UINT Quality; };
+          EOF
+
+          cat > /tmp/android-win-shims/d3d11_4.h << 'EOF'
+          #pragma once
+          #include "dxgi.h"
+          enum D3D11_USAGE : uint32_t {
+            D3D11_USAGE_DEFAULT = 0,
+            D3D11_USAGE_IMMUTABLE = 1,
+            D3D11_USAGE_DYNAMIC = 2,
+            D3D11_USAGE_STAGING = 3,
+          };
+          enum D3D11_TEXTURE_LAYOUT : uint32_t {
+            D3D11_TEXTURE_LAYOUT_UNDEFINED = 0,
+            D3D11_TEXTURE_LAYOUT_ROW_MAJOR = 1,
+            D3D11_TEXTURE_LAYOUT_64K_STANDARD_SWIZZLE = 2,
+          };
+          #define D3D11_BIND_SHADER_RESOURCE 0x8
+          #define D3D11_BIND_RENDER_TARGET 0x20
+          #define D3D11_RESOURCE_MISC_SHARED 0x2
+          EOF
 
           cat > /tmp/android-win-shims/d3d11_1.h << 'EOF'
           #pragma once
