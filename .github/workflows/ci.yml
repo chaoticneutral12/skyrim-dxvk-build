@@ -2,34 +2,17 @@ name: Build DXVK Android aarch64
 
 on:
   workflow_dispatch:
-    inputs:
-      dxvk_version:
-        description: 'Versi DXVK (tag tanpa v)'
-        required: false
-        default: '1.10.3'
-        type: string
-      ndk_version:
-        description: 'Versi Android NDK'
-        required: false
-        default: 'r27c'
-        type: string
-      android_api:
-        description: 'Android API level'
-        required: false
-        default: '29'
-        type: string
 
-permissions:
-  contents: read
+env:
+  DXVK_VERSION: '1.10.3'
+  DXVK_URL: "https://github.com/doitsujin/dxvk/archive/refs/tags/v1.10.3.tar.gz"
+  ANDROID_NDK_VERSION: 'r27c'
+  ANDROID_API: '29'
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 180
-    env:
-      DXVK_VERSION: ${{ inputs.dxvk_version || '1.10.3' }}
-      ANDROID_NDK_VERSION: ${{ inputs.ndk_version || 'r27c' }}
-      ANDROID_API: ${{ inputs.android_api || '29' }}
+    timeout-minutes: 360
     steps:
       - name: Checkout repo
         uses: actions/checkout@v4
@@ -37,49 +20,69 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update -y
-          sudo apt-get update -y
           sudo apt-get install -y --no-install-recommends \
             meson ninja-build clang lld \
             libvulkan-dev \
             glslang-tools \
-            python3 python3-pip curl unzip git cmake pkg-config ca-certificates
-
-      - name: Cache Android NDK
-        id: cache-ndk
-        uses: actions/cache@v4
-        with:
-          path: /tmp/android-ndk-${{ env.ANDROID_NDK_VERSION }}
-          key: ndk-${{ env.ANDROID_NDK_VERSION }}-linux
+            python3 python3-pip curl wget unzip git cmake pkg-config ca-certificates
 
       - name: Download Android NDK
-        if: steps.cache-ndk.outputs.cache-hit != 'true'
         run: |
-          curl -fsSL -o /tmp/android-ndk.zip \
+          curl -L -o /tmp/android-ndk.zip \
             "https://dl.google.com/android/repository/android-ndk-${ANDROID_NDK_VERSION}-linux.zip"
           unzip -q /tmp/android-ndk.zip -d /tmp/
-          rm -f /tmp/android-ndk.zip
+          echo "ANDROID_NDK=/tmp/android-ndk-${ANDROID_NDK_VERSION}" >> $GITHUB_ENV
+
+      - name: Download Vulkan-Headers
+        run: |
+          curl -L -o /tmp/vulkan-headers.tar.gz \
+            "https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/v1.3.290.tar.gz"
+          mkdir -p /tmp/vulkan-headers
+          tar xzf /tmp/vulkan-headers.tar.gz -C /tmp/vulkan-headers --strip-components=1
+
+      - name: Download Vulkan-Loader
+        run: |
+          curl -L -o /tmp/vulkan-loader.tar.gz \
+            "https://github.com/KhronosGroup/Vulkan-Loader/archive/refs/tags/v1.3.290.tar.gz"
+          mkdir -p /tmp/vulkan-loader
+          tar xzf /tmp/vulkan-loader.tar.gz -C /tmp/vulkan-loader --strip-components=1
+
+      - name: Build Vulkan-Loader for Android aarch64
+        run: |
+          export ANDROID_NDK=/tmp/android-ndk-${ANDROID_NDK_VERSION}
+          export PATH="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+          
+          mkdir -p /tmp/vulkan-loader/build
+          cd /tmp/vulkan-loader/build
+          
+          cmake .. \
+            -DCMAKE_SYSTEM_NAME=Android \
+            -DCMAKE_SYSTEM_VERSION=${ANDROID_API} \
+            -DCMAKE_ANDROID_NDK=$ANDROID_NDK \
+            -DCMAKE_ANDROID_ARCH_ABI=arm64-v8a \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=/tmp/vulkan-install \
+            -DCMAKE_FIND_ROOT_PATH=/tmp/vulkan-headers \
+            -DCMAKE_FIND_ROOT_PATH_MODE_PROGRAM=NEVER \
+            -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY \
+            -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=ONLY \
+            -DVULKAN_HEADERS_INSTALL_DIR=/tmp/vulkan-headers \
+            -DBUILD_TESTS=OFF
+          
+          ninja -j$(nproc)
+          ninja install
 
       - name: Download and extract DXVK source
         run: |
-          curl -fsSL -o /tmp/dxvk.tar.gz \
-            "https://github.com/doitsujin/dxvk/archive/refs/tags/v${DXVK_VERSION}.tar.gz"
-          rm -rf /tmp/dxvk-src
+          curl -L -o /tmp/dxvk.tar.gz "${DXVK_URL}"
           mkdir -p /tmp/dxvk-src
           tar xzf /tmp/dxvk.tar.gz -C /tmp/dxvk-src --strip-components=1
 
-      - name: Verify and copy Android patch files from repo
+      - name: Copy Android patch files from repo
         run: |
-          for f in wsi_native_surface.cpp vulkan_loader.cpp native_sdl2.h; do
-            if [ ! -f "$f" ]; then
-              echo "ERROR: Missing required patch file in repo root: $f"
-              exit 1
-            fi
-          done
-
-          mkdir -p /tmp/dxvk-src/src/wsi/sdl2 \
-                   /tmp/dxvk-src/src/vulkan \
-                   /tmp/dxvk-src/include/native/wsi
-
+          mkdir -p /tmp/dxvk-src/src/wsi/sdl2
+          mkdir -p /tmp/dxvk-src/src/vulkan
+          mkdir -p /tmp/dxvk-src/include/native/wsi
           cp wsi_native_surface.cpp /tmp/dxvk-src/src/wsi/sdl2/
           cp vulkan_loader.cpp /tmp/dxvk-src/src/vulkan/
           cp native_sdl2.h /tmp/dxvk-src/include/native/wsi/
@@ -87,67 +90,69 @@ jobs:
       - name: Create meson cross-compile file
         run: |
           TOOLCHAIN="/tmp/android-ndk-${ANDROID_NDK_VERSION}/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          cat > /tmp/android_cross.txt << CROSS_EOF
-          [binaries]
-          c = '${TOOLCHAIN}/aarch64-linux-android${ANDROID_API}-clang'
-          cpp = '${TOOLCHAIN}/aarch64-linux-android${ANDROID_API}-clang++'
-          ar = '${TOOLCHAIN}/llvm-ar'
-          strip = '${TOOLCHAIN}/llvm-strip'
+          cat > /tmp/android_cross.txt << 'CROSS_EOF'
+[binaries]
+c = '${TOOLCHAIN}/aarch64-linux-android${ANDROID_API}-clang'
+cpp = '${TOOLCHAIN}/aarch64-linux-android${ANDROID_API}-clang++'
+ar = '${TOOLCHAIN}/llvm-ar'
+strip = '${TOOLCHAIN}/llvm-strip'
+pkgconfig = '/usr/bin/pkg-config'
 
-          [host_machine]
-          system = 'android'
-          cpu_family = 'aarch64'
-          cpu = 'aarch64'
-          endian = 'little'
+[host_machine]
+system = 'android'
+cpu_family = 'aarch64'
+cpu = 'aarch64'
+endian = 'little'
 
-          [built-in options]
-          c_args = ['-fPIC']
-          cpp_args = ['-fPIC', '-std=c++17']
-          c_link_args = ['-Wl,--allow-shlib-undefined']
-          cpp_link_args = ['-Wl,--allow-shlib-undefined']
-          CROSS_EOF
-
-      - name: Inspect meson options (sanity check)
-        working-directory: /tmp/dxvk-src
-        run: |
-          meson introspect meson.build --buildoptions || true
+[properties]
+android_ndk = '/tmp/android-ndk-${ANDROID_NDK_VERSION}'
+android_api = '${ANDROID_API}'
+neon = true
+CROSS_EOF
 
       - name: Configure meson
         working-directory: /tmp/dxvk-src
         run: |
+          export PATH="/tmp/android-ndk-${ANDROID_NDK_VERSION}/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+          export PKG_CONFIG_PATH="/tmp/vulkan-install/lib/aarch64-linux-android/pkgconfig:$PKG_CONFIG_PATH"
+          export CFLAGS="-I/tmp/vulkan-headers/include"
+          export CXXFLAGS="-I/tmp/vulkan-headers/include"
+          
           meson setup build \
             --cross-file /tmp/android_cross.txt \
             --buildtype=release \
-            --wipe
+            -Denable-shaders=true \
+            -Denable-tests=false \
+            -Ddxvk-debug=false \
+            -Ddxvk-max-version-graphics=0 \
+            -Ddxvk-max-version-compute=0
 
       - name: Build DXVK
         working-directory: /tmp/dxvk-src
         run: |
-          ninja -C build -j"$(nproc)"
+          export PATH="/tmp/android-ndk-${ANDROID_NDK_VERSION}/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+          export PKG_CONFIG_PATH="/tmp/vulkan-install/lib/aarch64-linux-android/pkgconfig:$PKG_CONFIG_PATH"
+          ninja -C build -j$(nproc)
 
-      - name: Stage built library in workspace
+      - name: Find built library
         run: |
-          DXVK_LIB=$(find /tmp/dxvk-src/build -maxdepth 4 \( -name "libdxvk_d3d9.so" -o -name "dxvk_d3d9.so" \) | head -1)
+          DXVK_LIB=$(find /tmp/dxvk-src/build -name "libdxvk_d3d9.so" -o -name "dxvk_d3d9.so" 2>/dev/null | head -1)
           if [ -z "$DXVK_LIB" ]; then
             echo "ERROR: libdxvk_d3d9.so not found!"
-            find /tmp/dxvk-src/build -name "*.so" || true
+            find /tmp/dxvk-src/build -name "*.so" 2>/dev/null || true
             exit 1
           fi
-
-          mkdir -p "${GITHUB_WORKSPACE}/artifacts"
-          cp "$DXVK_LIB" "${GITHUB_WORKSPACE}/artifacts/libdxvk_d3d9.so"
-          echo "STAGED_LIB=${GITHUB_WORKSPACE}/artifacts/libdxvk_d3d9.so" >> "$GITHUB_ENV"
-          echo "Found & staged: $DXVK_LIB"
+          echo "DXVK_LIB_PATH=$DXVK_LIB" >> $GITHUB_ENV
+          echo "Found: $DXVK_LIB"
 
       - name: Verify exported symbols
         run: |
-          NM="/tmp/android-ndk-${ANDROID_NDK_VERSION}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
           echo "=== Exported symbols ==="
-          "$NM" -D --defined-only "${STAGED_LIB}" | grep -E "Direct3DCreate9|dxvk_set|dxvk_native" || true
+          /tmp/android-ndk-${ANDROID_NDK_VERSION}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm -D "${{ env.DXVK_LIB_PATH }}" | grep -E "Direct3DCreate9|dxvk_set|dxvk_native" || true
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: libdxvk_d3d9-android-aarch64
-          path: artifacts/libdxvk_d3d9.so
+          path: ${{ env.DXVK_LIB_PATH }}
           retention-days: 7
