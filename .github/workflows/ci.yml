@@ -457,6 +457,13 @@ jobs:
           #define __uuidof(type) GUID{}
           #define DEFINE_GUID(name, ...) extern const GUID name
           #define __CRT_UUID_DECL(...)
+          #define DECLARE_INTERFACE_IID_(iface, base, iid) struct iface : public base
+          #define DECLARE_INTERFACE_(iface, base) struct iface : public base
+          #define STDMETHOD(method) virtual HRESULT STDMETHODCALLTYPE method
+          #define STDMETHOD_(type, method) virtual type STDMETHODCALLTYPE method
+          #define THIS
+          #define THIS_
+          #define PURE = 0
 
           inline BOOL AllocateLocallyUniqueId(PLUID luid) {
             if (!luid) return FALSE;
