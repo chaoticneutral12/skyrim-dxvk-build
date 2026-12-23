@@ -354,6 +354,7 @@ jobs:
           using LPCWSTR = const WCHAR*;
           using LPWSTR = WCHAR*;
           using UINT = unsigned int;
+          using UINT32 = uint32_t;
           using UINT64 = uint64_t;
           using INT = int;
           using WINBOOL = BOOL;
@@ -397,6 +398,7 @@ jobs:
           using PLUID = LUID*;
 
           struct RECT { LONG left, top, right, bottom; };
+          struct RGNDATA;
           struct POINT { LONG x, y; };
           struct SECURITY_ATTRIBUTES {
             DWORD nLength;
