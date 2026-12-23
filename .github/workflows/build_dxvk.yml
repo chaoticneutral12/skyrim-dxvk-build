@@ -1,0 +1,176 @@
+name: Build DXVK 1.10.3 Android
+
+on:
+  workflow_dispatch:
+    inputs:
+      dxvk_version:
+        description: 'DXVK version to build'
+        required: false
+        default: '1.10.3'
+      dxvk_url:
+        description: 'DXVK source URL (GitHub release tarball)'
+        required: false
+        default: ''
+
+env:
+  DXVK_VERSION: ${{ inputs.dxvk_version || '1.10.3' }}
+  DXVK_URL: ${{ inputs.dxvk_url || 'https://github.com/doitsujin/dxvk/archive/refs/tags/v1.10.3.tar.gz' }}
+  ANDROID_NDK_VERSION: 'r27c'
+  ANDROID_API: '29'
+
+jobs:
+  build-dxvk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y \
+            meson ninja-build clang clang++ \
+            libvulkan-dev libsdl2-dev \
+            python3 python3-pip curl wget unzip git cmake
+
+      - name: Download Android NDK
+        run: |
+          echo "Downloading Android NDK r27c..."
+          curl -L -o /tmp/android-ndk.zip \
+            "https://dl.google.com/android/repository/android-ndk-${ANDROID_NDK_VERSION}-linux.zip"
+          unzip -q /tmp/android-ndk.zip -d /tmp/
+          echo "ANDROID_NDK=/tmp/android-ndk-${ANDROID_NDK_VERSION}" >> $GITHUB_ENV
+          echo "NDK_TOOLCHAIN=$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64" >> $GITHUB_ENV
+
+      - name: Download DXVK source
+        run: |
+          echo "Downloading DXVK ${DXVK_VERSION}..."
+          curl -L -o /tmp/dxvk.tar.gz "${DXVK_URL}"
+          mkdir -p /tmp/dxvk-src
+          tar xzf /tmp/dxvk.tar.gz -C /tmp/dxvk-src --strip-components=1
+          echo "=== DXVK source files ==="
+          ls /tmp/dxvk-src/ | head -20
+          echo "=== Checking for meson.build ==="
+          ls /tmp/dxvk-src/meson.build 2>/dev/null || echo "No meson.build at root"
+          ls /tmp/dxvk-src/CMakeLists.txt 2>/dev/null || echo "No CMakeLists.txt at root"
+
+      - name: Apply Android patches (window_override + vulkan_handle + native_surface)
+        run: |
+          cd /tmp/dxvk-src
+          echo "Applying Android surface patches from skyrim-re repo..."
+          # wsi_native_surface.cpp - has dxvk_native_surface and dxvk_set_window_override
+          if [ -f "/data/data/com.termux/files/home/skyrim-re/upstream/android/app/jni/dxvk/src/wsi/sdl2/wsi_native_surface.cpp" ]; then
+            mkdir -p src/wsi/sdl2
+            cp "/data/data/com.termux/files/home/skyrim-re/upstream/android/app/jni/dxvk/src/wsi/sdl2/wsi_native_surface.cpp" \
+               src/wsi/sdl2/wsi_native_surface.cpp
+            echo "  OK: wsi_native_surface.cpp"
+          else
+            echo "  SKIP: wsi_native_surface.cpp not found in repo"
+          fi
+          # vulkan_loader.cpp - has dxvk_set_vulkan_handle
+          if [ -f "/data/data/com.termux/files/home/skyrim-re/upstream/android/app/jni/dxvk/src/vulkan/vulkan_loader.cpp" ]; then
+            mkdir -p src/vulkan
+            cp "/data/data/com.termux/files/home/skyrim-re/upstream/android/app/jni/dxvk/src/vulkan/vulkan_loader.cpp" \
+               src/vulkan/vulkan_loader.cpp
+            echo "  OK: vulkan_loader.cpp"
+          else
+            echo "  SKIP: vulkan_loader.cpp not found in repo"
+          fi
+          # native_sdl2.h - portWindowOverride declaration
+          if [ -f "/data/data/com.termux/files/home/skyrim-re/upstream/android/app/jni/dxvk/include/native/wsi/native_sdl2.h" ]; then
+            mkdir -p include/native/wsi
+            cp "/data/data/com.termux/files/home/skyrim-re/upstream/android/app/jni/dxvk/include/native/wsi/native_sdl2.h" \
+               include/native/wsi/native_sdl2.h
+            echo "  OK: native_sdl2.h"
+          else
+            echo "  SKIP: native_sdl2.h not found in repo"
+          fi
+          echo "=== Patched files ==="
+          find src/wsi -name "*.cpp" 2>/dev/null
+          find src/vulkan -name "*.cpp" 2>/dev/null
+          find include -name "*.h" 2>/dev/null | head -10
+
+      - name: Create meson cross-file for Android
+        run: |
+          cat > /tmp/android_aarch64_cross.txt << 'CROSS_EOF'
+[binaries]
+c = '/tmp/android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android${ANDROID_API}-clang'
+cpp = '/tmp/android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android${ANDROID_API}-clang++'
+ar = '/tmp/android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar'
+strip = '/tmp/android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip'
+pkgconfig = '/usr/bin/pkg-config'
+
+[host_machine]
+system = 'android'
+cpu_family = 'aarch64'
+cpu = 'aarch64'
+endian = 'little'
+
+[properties]
+android_ndk = '/tmp/android-ndk-r27c'
+android_api = '29'
+neon = true
+CROSS_EOF
+          # Replace ANDROID_API placeholder with actual value
+          sed -i "s/\${ANDROID_API}/${ANDROID_API}/g" /tmp/android_aarch64_cross.txt
+          echo "=== Cross file ==="
+          cat /tmp/android_aarch64_cross.txt
+
+      - name: Configure meson (Android cross-compile)
+        working-directory: /tmp/dxvk-src
+        run: |
+          export ANDROID_NDK=/tmp/android-ndk-${ANDROID_NDK_VERSION}
+          export PATH="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+          
+          meson setup build \
+            --cross-file /tmp/android_aarch64_cross.txt \
+            --buildtype=release \
+            -Denable-shaders=true \
+            -Denable-tests=false \
+            -Ddxvk-debug=false \
+            -Ddxvk-max-version-graphics=0 \
+            -Ddxvk-max-version-compute=0 \
+            -Ddxvk-conf-dir=/data/data/com.termux/files/home/skyrim-re \
+            || {
+              echo "Meson configure failed, trying CMake..."
+              exit 1
+            }
+
+      - name: Build DXVK
+        working-directory: /tmp/dxvk-src
+        run: |
+          export ANDROID_NDK=/tmp/android-ndk-${ANDROID_NDK_VERSION}
+          export PATH="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+          ninja -C build -j$(nproc)
+
+      - name: Verify build
+        run: |
+          echo "=== Searching for libdxvk_d3d9.so ==="
+          find /tmp/dxvk-src/build -name "libdxvk_d3d9.so" -o -name "dxvk_d3d9.so" 2>/dev/null
+          echo "=== File info ==="
+          find /tmp/dxvk-src/build -name "*.so" -exec file {} \; 2>/dev/null | head -10
+
+      - name: Export DXVK library path
+        run: |
+          DXVK_LIB=$(find /tmp/dxvk-src/build -name "libdxvk_d3d9.so" -o -name "dxvk_d3d9.so" 2>/dev/null | head -1)
+          if [ -z "$DXVK_LIB" ]; then
+            echo "ERROR: libdxvk_d3d9.so not found!"
+            exit 1
+          fi
+          echo "DXVK_LIB_PATH=$DXVK_LIB" >> $GITHUB_ENV
+          echo "Found: $DXVK_LIB"
+
+      - name: Upload DXVK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: libdxvk_d3d9-android-aarch64
+          path: ${{ env.DXVK_LIB_PATH }}
+          retention-days: 7
+
+      - name: Verify exports
+        run: |
+          export ANDROID_NDK=/tmp/android-ndk-${ANDROID_NDK_VERSION}
+          export PATH="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+          echo "=== Exported symbols ==="
+          ${ANDROID_NDK}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm -D "${{ env.DXVK_LIB_PATH }}" | grep -E "Direct3DCreate9|dxvk_set|dxvk_native" || true
