@@ -45,7 +45,7 @@ jobs:
           sudo apt-get update -y
           sudo apt-get install -y --no-install-recommends \
             meson ninja-build clang lld \
-            glslang-tools \
+            glslang-tools file \
             python3 python3-pip curl unzip git cmake pkg-config ca-certificates
 
       - name: Cache Android NDK
@@ -53,15 +53,18 @@ jobs:
         uses: actions/cache@v4
         with:
           path: /tmp/android-ndk-${{ env.ANDROID_NDK_VERSION }}
-          key: ndk-${{ env.ANDROID_NDK_VERSION }}-linux
+          key: ndk-${{ env.ANDROID_NDK_VERSION }}-linux-v2
 
       - name: Download Android NDK
         if: steps.cache-ndk.outputs.cache-hit != 'true'
         run: |
-          curl -fsSL -o /tmp/android-ndk.zip \
+          curl -fsSL --retry 3 --retry-delay 2 -o /tmp/android-ndk.zip \
             "https://dl.google.com/android/repository/android-ndk-${ANDROID_NDK_VERSION}-linux.zip"
           unzip -q /tmp/android-ndk.zip -d /tmp/
           rm -f /tmp/android-ndk.zip
+
+      - name: Export NDK path
+        run: |
           echo "ANDROID_NDK=/tmp/android-ndk-${ANDROID_NDK_VERSION}" >> "$GITHUB_ENV"
 
       - name: Download and extract DXVK source
@@ -71,10 +74,19 @@ jobs:
             SOURCE_URL="https://github.com/doitsujin/dxvk/archive/refs/tags/v${DXVK_VERSION}.tar.gz"
           fi
           echo "Downloading DXVK from: $SOURCE_URL"
-          curl -fsSL -o /tmp/dxvk.tar.gz "$SOURCE_URL"
+          curl -fsSL --retry 3 --retry-delay 2 -o /tmp/dxvk.tar.gz "$SOURCE_URL"
+
+          file /tmp/dxvk.tar.gz || true
+          if ! gzip -t /tmp/dxvk.tar.gz 2>/dev/null; then
+            echo "ERROR: Downloaded file is not a valid gzip archive. First 300 bytes:"
+            head -c 300 /tmp/dxvk.tar.gz | tr -d '\0' || true
+            echo ""
+            exit 1
+          fi
+
           rm -rf /tmp/dxvk-src
           mkdir -p /tmp/dxvk-src
-          tar xzf /tmp/dxvk.tar.gz -C /tmp/dxvk-src --strip-components=1
+          tar -xzf /tmp/dxvk.tar.gz -C /tmp/dxvk-src --strip-components=1
 
       - name: Verify and copy Android patch files from repo
         run: |
@@ -92,6 +104,16 @@ jobs:
           cp wsi_native_surface.cpp /tmp/dxvk-src/src/wsi/sdl2/
           cp vulkan_loader.cpp /tmp/dxvk-src/src/vulkan/
           cp native_sdl2.h /tmp/dxvk-src/include/native/wsi/
+
+      - name: Patch vulkan-1 references for Android NDK
+        working-directory: /tmp/dxvk-src
+        run: |
+          grep -rn "vulkan-1" . || true
+          find . -name "meson.build" -exec sed -i "s/'vulkan-1'/'vulkan'/g; s/\"vulkan-1\"/\"vulkan\"/g" {} +
+          if grep -rn "vulkan-1" meson.build >/dev/null 2>&1; then
+            echo "WARNING: vulkan-1 still present in meson.build"
+            grep -n "vulkan-1" meson.build || true
+          fi
 
       - name: Create meson cross-compile file
         run: |
