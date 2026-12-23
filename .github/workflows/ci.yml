@@ -349,6 +349,45 @@ jobs:
               before = before[:-4] + "#endif\n  }\n"
               txt = before + export_end + after
               texture_cpp.write_text(txt, encoding="utf-8")
+
+          surface_cpp = Path("src/d3d9/d3d9_surface.cpp")
+          if surface_cpp.exists():
+              txt = surface_cpp.read_text(encoding="utf-8")
+              get_dc_start = "  HRESULT STDMETHODCALLTYPE D3D9Surface::GetDC(HDC *phDC) {\n"
+              get_dc_end = "\n\n  HRESULT STDMETHODCALLTYPE D3D9Surface::ReleaseDC(HDC hDC) {"
+              release_dc_end = "\n\n  void D3D9Surface::ClearContainer() {"
+              if get_dc_start not in txt or get_dc_end not in txt or release_dc_end not in txt:
+                  raise RuntimeError("D3D9 GDI surface methods were not found")
+              before, rest = txt.split(get_dc_start, 1)
+              get_dc_body, rest = rest.split(get_dc_end, 1)
+              release_body, tail = rest.split(release_dc_end, 1)
+
+              def guard_windows_method(body, android_stub):
+                  body = body.rstrip()
+                  if not body.endswith("  }"):
+                      raise RuntimeError("Unexpected D3D9 GDI method ending")
+                  return (
+                      "#ifdef _WIN32\n"
+                      + body[:-3]
+                      + "#else\n"
+                      + android_stub
+                      + "#endif\n"
+                      + "  }\n"
+                  )
+
+              get_dc_body = guard_windows_method(
+                  get_dc_body,
+                  "    if (phDC) *phDC = nullptr;\n"
+                  "    return D3DERR_NOTAVAILABLE;\n",
+              )
+              release_body = guard_windows_method(
+                  release_body,
+                  "    (void)hDC;\n"
+                  "    return D3DERR_NOTAVAILABLE;\n",
+              )
+              txt = before + get_dc_start + get_dc_body + "\n"
+              txt += get_dc_end[2:] + "\n" + release_body + release_dc_end + tail
+              surface_cpp.write_text(txt, encoding="utf-8")
           PY
 
           cat > src/util/util_luid.cpp << 'EOF'
