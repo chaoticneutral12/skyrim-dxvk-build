@@ -54,7 +54,7 @@ jobs:
 
       - name: Create meson cross-compile file
         run: |
-          cat > /tmp/android_cross.txt << 'EOF'
+          cat > /tmp/android_cross.txt << 'CROSS_EOF'
 [binaries]
 c = '/tmp/android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang'
 cpp = '/tmp/android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang++'
@@ -72,7 +72,7 @@ endian = 'little'
 android_ndk = '/tmp/android-ndk-r27c'
 android_api = '29'
 neon = true
-EOF
+CROSS_EOF
 
       - name: Configure meson
         working-directory: /tmp/dxvk-src
