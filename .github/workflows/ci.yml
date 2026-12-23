@@ -388,6 +388,17 @@ jobs:
               txt = before + get_dc_start + get_dc_body + "\n"
               txt += get_dc_end[2:] + "\n" + release_body + release_dc_end + tail
               surface_cpp.write_text(txt, encoding="utf-8")
+
+          d3d9_meson = Path("src/d3d9/meson.build")
+          if d3d9_meson.exists():
+              txt = d3d9_meson.read_text(encoding="utf-8")
+              resource_line = "d3d9_res = wrc_generator.process('version.rc')"
+              if resource_line not in txt:
+                  raise RuntimeError("D3D9 Windows version resource rule was not found")
+              d3d9_meson.write_text(
+                  txt.replace(resource_line, "d3d9_res = []", 1),
+                  encoding="utf-8",
+              )
           PY
 
           cat > src/util/util_luid.cpp << 'EOF'
@@ -893,7 +904,7 @@ jobs:
 
       - name: Stage built library in workspace
         run: |
-          DXVK_LIB=$(find /tmp/dxvk-src/build -maxdepth 4 \( -name "libdxvk_d3d9.so" -o -name "dxvk_d3d9.so" \) | head -1)
+          DXVK_LIB=$(find /tmp/dxvk-src/build -maxdepth 4 \( -name "d3d9.so" -o -name "libd3d9.so" -o -name "libdxvk_d3d9.so" -o -name "dxvk_d3d9.so" \) | head -1)
           if [ -z "$DXVK_LIB" ]; then
             echo "ERROR: libdxvk_d3d9.so not found!"
             find /tmp/dxvk-src/build -name "*.so" || true
