@@ -404,6 +404,10 @@ jobs:
           #define DM_DISPLAYFREQUENCY 0x00400000L
           #define KEY_READ 0x20019
           #define REG_NOTIFY_CHANGE_LAST_SET 0x00000004
+          #define REG_DWORD 4
+          #define WAIT_OBJECT_0 0
+          #define WAIT_TIMEOUT 258
+          #define WAIT_FAILED 0xFFFFFFFF
           #define GWLP_WNDPROC (-4)
           #define GWLP_HINSTANCE (-6)
 
@@ -524,6 +528,10 @@ jobs:
           inline LONG_PTR SetWindowLongPtrW(HWND, int, LONG_PTR) { return 0; }
           inline LONG_PTR SetWindowLongPtrA(HWND, int, LONG_PTR) { return 0; }
           inline HMODULE LoadLibraryA(LPCSTR) { return nullptr; }
+          inline BOOL FreeLibrary(HMODULE) { return FALSE; }
+          inline HANDLE CreateEventA(SECURITY_ATTRIBUTES*, BOOL, BOOL, LPCSTR) { return nullptr; }
+          inline DWORD WaitForSingleObject(HANDLE, DWORD) { return WAIT_FAILED; }
+          inline BOOL CloseHandle(HANDLE) { return FALSE; }
           inline FARPROC GetProcAddress(HMODULE, LPCSTR) { return nullptr; }
           inline HMONITOR MonitorFromPoint(POINT, DWORD) { return nullptr; }
           inline BOOL GetMonitorInfoW(HMONITOR, MONITORINFO*) { return FALSE; }
@@ -536,6 +544,7 @@ jobs:
           #define GetModuleHandle GetModuleHandleA
           #define GetWindowLongPtr GetWindowLongPtrW
           #define SetWindowLongPtr SetWindowLongPtrW
+          #define LoadLibrary LoadLibraryA
           EOF
 
           for h in objbase.h unknwn.h guiddef.h winnt.h winbase.h windef.h wingdi.h winuser.h shlobj.h; do
