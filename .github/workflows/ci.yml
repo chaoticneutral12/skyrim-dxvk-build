@@ -400,6 +400,12 @@ jobs:
           #ifndef STDMETHODCALLTYPE
           #define STDMETHODCALLTYPE
           #endif
+          #ifndef DUMMYUNIONNAME
+          #define DUMMYUNIONNAME
+          #endif
+          #ifndef DUMMYSTRUCTNAME
+          #define DUMMYSTRUCTNAME
+          #endif
 
           using DWORD = uint32_t;
           using WORD = uint16_t;
@@ -438,6 +444,7 @@ jobs:
           using ULONGLONG = uint64_t;
 
           #define CP_UTF8 65001
+          #define CONST const
           #define MONITOR_DEFAULTTOPRIMARY 1
           #define ENUM_CURRENT_SETTINGS ((DWORD)-1)
           #define DM_DISPLAYFREQUENCY 0x00400000L
@@ -616,6 +623,10 @@ jobs:
           cat > /tmp/android-win-shims/d3dcommon.h << 'EOF'
           #pragma once
           #include "d3d9.h"
+          struct ID3DBlob : IUnknown {
+            virtual void* STDMETHODCALLTYPE GetBufferPointer() = 0;
+            virtual SIZE_T STDMETHODCALLTYPE GetBufferSize() = 0;
+          };
           EOF
 
           for h in d3d11.h d3d11_2.h d3d11_3.h d3d11_4.h dxgi.h dxgi1_2.h dxgi1_3.h dxgi1_4.h dxgi1_5.h dxgi1_6.h; do
