@@ -379,6 +379,7 @@ jobs:
           using HMONITOR = void*;
           using HMODULE = void*;
           using HINSTANCE = void*;
+          using HKEY = void*;
           using FARPROC = void(*)();
           using LPVOID = void*;
           using LPCSTR = const char*;
@@ -389,6 +390,8 @@ jobs:
           using UINT32 = uint32_t;
           using UINT64 = uint64_t;
           using INT = int;
+          using LSTATUS = LONG;
+          using REGSAM = DWORD;
           using WINBOOL = BOOL;
           using SIZE_T = size_t;
           using LONG_PTR = intptr_t;
@@ -399,6 +402,8 @@ jobs:
           #define MONITOR_DEFAULTTOPRIMARY 1
           #define ENUM_CURRENT_SETTINGS ((DWORD)-1)
           #define DM_DISPLAYFREQUENCY 0x00400000L
+          #define KEY_READ 0x20019
+          #define REG_NOTIFY_CHANGE_LAST_SET 0x00000004
           #define GWLP_WNDPROC (-4)
           #define GWLP_HINSTANCE (-6)
 
@@ -523,6 +528,11 @@ jobs:
           inline HMONITOR MonitorFromPoint(POINT, DWORD) { return nullptr; }
           inline BOOL GetMonitorInfoW(HMONITOR, MONITORINFO*) { return FALSE; }
           inline LONG ChangeDisplaySettingsExW(LPCWSTR, DEVMODEW*, HWND, DWORD, LPVOID) { return 0; }
+          inline LSTATUS RegOpenKeyExA(HKEY, LPCSTR, DWORD, REGSAM, HKEY*) { return 1; }
+          inline LSTATUS RegQueryValueExA(HKEY, LPCSTR, DWORD*, DWORD*, BYTE*, DWORD*) { return 1; }
+          inline LSTATUS RegNotifyChangeKeyValue(HKEY, BOOL, DWORD, HANDLE, BOOL) { return 1; }
+          inline LSTATUS RegCloseKey(HKEY) { return 0; }
+          #define HKEY_CURRENT_USER ((HKEY)(intptr_t)-1)
           #define GetModuleHandle GetModuleHandleA
           #define GetWindowLongPtr GetWindowLongPtrW
           #define SetWindowLongPtr SetWindowLongPtrW
