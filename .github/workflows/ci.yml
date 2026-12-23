@@ -105,6 +105,9 @@ jobs:
           cp vulkan_loader.cpp /tmp/dxvk-src/src/vulkan/
           cp native_sdl2.h /tmp/dxvk-src/include/native/wsi/
 
+          echo "=== Inspecting WSI & Vulkan layout in DXVK source ==="
+          find /tmp/dxvk-src/src -maxdepth 3 \( -name "*wsi*" -o -name "*vulkan_loader*" \) || true
+
       - name: Patch util files for Android shim build
         working-directory: /tmp/dxvk-src
         run: |
@@ -145,7 +148,9 @@ jobs:
 
           python3 - <<'PY'
           from pathlib import Path
+          import re
 
+          # 1. Guard includes & x86 SIMD in src/util/util_bit.h
           bit_h = Path("src/util/util_bit.h")
           if bit_h.exists():
               txt = bit_h.read_text(encoding="utf-8")
@@ -155,7 +160,58 @@ jobs:
                   target = f"#include {hdr}"
                   if target in txt and guard_open not in txt:
                       txt = txt.replace(target, f"{guard_open}{target}{guard_close}")
+
+              # Replace __asm__ blocks with portable fallback when not x86/x64
+              txt = re.sub(
+                  r"__asm__\s*(?:volatile)?\s*\([^;]*\);",
+                  "/* android-arm64-stub */",
+                  txt,
+                  flags=re.S,
+              )
+
+              # Guard __m128i / _mm_ helpers inside util_bit.h
+              arm_helper = """
+          #if !(defined(_M_X64) || defined(__x86_64__) || defined(_M_IX86) || defined(__i386__))
+          #include <cstring>
+          namespace dxvk::bit {
+            inline uint32_t tzcnt(uint32_t n) { return n ? static_cast<uint32_t>(__builtin_ctz(n)) : 32u; }
+            inline uint64_t tzcnt(uint64_t n) { return n ? static_cast<uint64_t>(__builtin_ctzll(n)) : 64u; }
+          }
+          #endif
+          """
+              if "__m128i" in txt and "android-arm64-stub" in txt:
+                  txt = re.sub(
+                      r"(__m128i\s+eq[01]?\s*=\s*_mm_[^;]*;)",
+                      r"/* \1 */",
+                      txt,
+                  )
+                  txt = txt.replace("reinterpret_cast<const __m128i*>", "reinterpret_cast<const uint8_t*>")
+                  txt = txt.replace("__m128i", "uint64_t")
+                  txt = txt.replace("_mm_cmpeq_epi8", "/* _mm_cmpeq_epi8 */ 0")
+                  txt = txt.replace("_mm_and_si128", "/* _mm_and_si128 */ 0")
+                  txt = txt + arm_helper
+
               bit_h.write_text(txt, encoding="utf-8")
+
+          # 2. Guard __m128 / _mm_* in src/util/util_vector.h for non-x86
+          vec_h = Path("src/util/util_vector.h")
+          if vec_h.exists():
+              txt = vec_h.read_text(encoding="utf-8")
+              if "__m128" in txt and "#ifndef DXVK_ANDROID_VEC_GUARD" not in txt:
+                  guard = """
+          #if !(defined(_M_X64) || defined(__x86_64__) || defined(_M_IX86) || defined(__i386__))
+          #define DXVK_ANDROID_VEC_GUARD
+          using __m128 = float[4];
+          inline void _mm_load_ps_stub(float* dst, const float* src) {
+            for (int i = 0; i < 4; ++i) dst[i] = src[i];
+          }
+          #endif
+          """
+                  txt = txt.replace("__m128 value = _mm_load_ps(a.data);", "__m128 value{}; _mm_load_ps_stub(value, a.data);")
+                  txt = txt.replace("__m128 mask = _mm_cmpeq_ps(value, value);", "__m128 mask{};")
+                  txt = txt.replace("_mm_load_ps", "_mm_load_ps_stub")
+                  txt = guard + txt
+                  vec_h.write_text(txt, encoding="utf-8")
           PY
 
           cat > src/util/util_luid.cpp << 'EOF'
@@ -217,6 +273,15 @@ jobs:
 
           ls -la /tmp/ndk-stubs /tmp/ndk-bin
           echo "NDK_STUBS=/tmp/ndk-stubs" >> "$GITHUB_ENV"
+
+      - name: Create minimal SDL2 header shim for Android
+        run: |
+          mkdir -p /tmp/android-sdl2-shim/SDL2
+          cat > /tmp/android-sdl2-shim/SDL2/SDL.h << 'EOF'
+          #pragma once
+          #include <cstdint>
+          struct SDL_Window;
+          EOF
 
       - name: Create minimal Win32/COM/D3D9 header shims
         run: |
@@ -368,7 +433,7 @@ jobs:
           #define D3D_SDK_VERSION 32
           EOF
 
-          for h in d3d9types.h d3d9caps.h d3d11.h d3d11_1.h dxgi.h dxgi1_2.h dxgi1_3.h dxgi1_4.h dxgi1_5.h dxgi1_6.h d3dcommon.h; do
+          for h in d3d9types.h d3d9caps.h d3d11.h d3d11_1.h d3d11_2.h d3d11_3.h d3d11_4.h dxgi.h dxgi1_2.h dxgi1_3.h dxgi1_4.h dxgi1_5.h dxgi1_6.h d3dcommon.h; do
             cat > "/tmp/android-win-shims/${h}" << 'EOF'
           #pragma once
           #include "d3d9.h"
@@ -425,10 +490,10 @@ jobs:
           endian = 'little'
 
           [built-in options]
-          c_args = ['-fPIC', '-isystem', '/tmp/android-win-shims']
-          cpp_args = ['-fPIC', '-std=c++17', '-isystem', '/tmp/android-win-shims']
-          c_link_args = ['-L/tmp/ndk-stubs', '-Wl,--allow-shlib-undefined']
-          cpp_link_args = ['-L/tmp/ndk-stubs', '-Wl,--allow-shlib-undefined']
+          c_args = ['-fPIC', '-isystem', '/tmp/android-win-shims', '-isystem', '/tmp/android-sdl2-shim']
+          cpp_args = ['-fPIC', '-std=c++17', '-isystem', '/tmp/android-win-shims', '-isystem', '/tmp/android-sdl2-shim', '-I/tmp/dxvk-src/include/native', '-I/tmp/dxvk-src/include/native/wsi']
+          c_link_args = ['-L/tmp/ndk-stubs', '-lvulkan', '-Wl,--allow-shlib-undefined']
+          cpp_link_args = ['-L/tmp/ndk-stubs', '-lvulkan', '-Wl,--allow-shlib-undefined']
           CROSS_EOF
 
       - name: Configure meson

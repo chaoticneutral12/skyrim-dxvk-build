@@ -105,7 +105,7 @@ jobs:
           cp vulkan_loader.cpp /tmp/dxvk-src/src/vulkan/
           cp native_sdl2.h /tmp/dxvk-src/include/native/wsi/
 
-      - name: Patch util_string.cpp and util_gdi.cpp for Android shim build
+      - name: Patch util files for Android shim build
         working-directory: /tmp/dxvk-src
         run: |
           cat > src/util/util_string.cpp << 'EOF'
@@ -140,6 +140,53 @@ jobs:
 
           namespace dxvk {
             void* GetGDIModule() { return nullptr; }
+          }
+          EOF
+
+          python3 - <<'PY'
+          from pathlib import Path
+
+          bit_h = Path("src/util/util_bit.h")
+          if bit_h.exists():
+              txt = bit_h.read_text(encoding="utf-8")
+              guard_open = "#if defined(_M_X64) || defined(__x86_64__) || defined(_M_IX86) || defined(__i386__)\n"
+              guard_close = "\n#endif\n"
+              for hdr in ("<x86intrin.h>", "<immintrin.h>", "<intrin.h>"):
+                  target = f"#include {hdr}"
+                  if target in txt and guard_open not in txt:
+                      txt = txt.replace(target, f"{guard_open}{target}{guard_close}")
+              bit_h.write_text(txt, encoding="utf-8")
+          PY
+
+          cat > src/util/util_luid.cpp << 'EOF'
+          #include "util_luid.h"
+          #include <atomic>
+
+          namespace dxvk {
+            LUID GetAdapterLUID(UINT) {
+              static std::atomic<uint32_t> counter{ 1 };
+              LUID luid{};
+              luid.LowPart = counter.fetch_add(1, std::memory_order_relaxed);
+              luid.HighPart = 0;
+              return luid;
+            }
+          }
+          EOF
+
+          cat > src/util/util_monitor.cpp << 'EOF'
+          #include "util_monitor.h"
+
+          namespace dxvk {
+            HMONITOR GetDefaultMonitor() { return nullptr; }
+
+            BOOL GetMonitorDisplayMode(HMONITOR, DWORD, DEVMODEW* pMode) {
+              if (pMode) *pMode = DEVMODEW{};
+              return FALSE;
+            }
+
+            BOOL SetMonitorDisplayMode(HMONITOR, const DEVMODEW*) {
+              return FALSE;
+            }
           }
           EOF
 
@@ -203,6 +250,7 @@ jobs:
           using HANDLE = void*;
           using HWND = void*;
           using HDC = void*;
+          using HMONITOR = void*;
           using HMODULE = void*;
           using HINSTANCE = void*;
           using FARPROC = void(*)();
@@ -218,6 +266,9 @@ jobs:
           using ULONGLONG = uint64_t;
 
           #define CP_UTF8 65001
+          #define MONITOR_DEFAULTTOPRIMARY 1
+          #define ENUM_CURRENT_SETTINGS ((DWORD)-1)
+          #define DM_DISPLAYFREQUENCY 0x00400000L
 
           struct GUID {
             uint32_t Data1;
@@ -228,6 +279,12 @@ jobs:
           using IID = GUID;
           using REFIID = const GUID&;
           using REFCLSID = const GUID&;
+
+          struct LUID {
+            DWORD LowPart;
+            LONG  HighPart;
+          };
+          using PLUID = LUID*;
 
           struct RECT { LONG left, top, right, bottom; };
           struct POINT { LONG x, y; };
@@ -240,6 +297,27 @@ jobs:
             HANDLE OwningThread;
             HANDLE LockSemaphore;
             ULONG SpinCount;
+          };
+
+          struct MONITORINFO {
+            DWORD cbSize;
+            RECT  rcMonitor;
+            RECT  rcWork;
+            DWORD dwFlags;
+          };
+
+          struct MONITORINFOEXW : MONITORINFO {
+            WCHAR szDevice[32];
+          };
+
+          struct DEVMODEW {
+            WCHAR dmDeviceName[32];
+            DWORD dmFields;
+            DWORD dmBitsPerPel;
+            DWORD dmPelsWidth;
+            DWORD dmPelsHeight;
+            DWORD dmDisplayFlags;
+            DWORD dmDisplayFrequency;
           };
 
           struct D3DKMT_CREATEDCFROMMEMORY { void* pMemory; };
@@ -256,11 +334,21 @@ jobs:
           #define __cdecl
           #define FORCEINLINE inline
 
+          inline BOOL AllocateLocallyUniqueId(PLUID luid) {
+            if (!luid) return FALSE;
+            luid->LowPart = 1;
+            luid->HighPart = 0;
+            return TRUE;
+          }
+
           inline int WideCharToMultiByte(UINT, DWORD, LPCWSTR, int, LPSTR, int, LPCSTR, BOOL*) { return 0; }
           inline int MultiByteToWideChar(UINT, DWORD, LPCSTR, int, LPWSTR, int) { return 0; }
           inline HMODULE GetModuleHandleW(LPCWSTR) { return nullptr; }
           inline HMODULE LoadLibraryA(LPCSTR) { return nullptr; }
           inline FARPROC GetProcAddress(HMODULE, LPCSTR) { return nullptr; }
+          inline HMONITOR MonitorFromPoint(POINT, DWORD) { return nullptr; }
+          inline BOOL GetMonitorInfoW(HMONITOR, MONITORINFO*) { return FALSE; }
+          inline LONG ChangeDisplaySettingsExW(LPCWSTR, DEVMODEW*, HWND, DWORD, LPVOID) { return 0; }
           EOF
 
           for h in objbase.h unknwn.h guiddef.h winnt.h winbase.h windef.h wingdi.h winuser.h shlobj.h; do
