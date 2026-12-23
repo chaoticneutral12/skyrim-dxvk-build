@@ -105,6 +105,44 @@ jobs:
           cp vulkan_loader.cpp /tmp/dxvk-src/src/vulkan/
           cp native_sdl2.h /tmp/dxvk-src/include/native/wsi/
 
+      - name: Patch util_string.cpp and util_gdi.cpp for Android shim build
+        working-directory: /tmp/dxvk-src
+        run: |
+          cat > src/util/util_string.cpp << 'EOF'
+          #include "util_string.h"
+          #include <string>
+
+          namespace dxvk::str {
+            std::string fromws(const WCHAR* ws) {
+              if (!ws) return {};
+              std::string out;
+              for (const WCHAR* p = ws; *p; ++p) {
+                uint32_t c = static_cast<uint32_t>(*p);
+                if (c < 0x80) out.push_back(static_cast<char>(c));
+                else out.push_back('?');
+              }
+              return out;
+            }
+
+            std::basic_string<WCHAR> tows(const char* mbs) {
+              if (!mbs) return {};
+              std::basic_string<WCHAR> out;
+              for (const char* p = mbs; *p; ++p) {
+                out.push_back(static_cast<WCHAR>(static_cast<unsigned char>(*p)));
+              }
+              return out;
+            }
+          }
+          EOF
+
+          cat > src/util/util_gdi.cpp << 'EOF'
+          #include "util_gdi.h"
+
+          namespace dxvk {
+            void* GetGDIModule() { return nullptr; }
+          }
+          EOF
+
       - name: Patch vulkan-1 references for Android NDK
         working-directory: /tmp/dxvk-src
         run: |
@@ -149,6 +187,9 @@ jobs:
           #ifndef CALLBACK
           #define CALLBACK
           #endif
+          #ifndef STDMETHODCALLTYPE
+          #define STDMETHODCALLTYPE
+          #endif
 
           using DWORD = uint32_t;
           using WORD = uint16_t;
@@ -157,22 +198,26 @@ jobs:
           using LONG = int32_t;
           using ULONG = uint32_t;
           using HRESULT = int32_t;
-          using WCHAR = char16_t;
+          using NTSTATUS = int32_t;
+          using WCHAR = wchar_t;
           using HANDLE = void*;
           using HWND = void*;
           using HDC = void*;
           using HMODULE = void*;
           using HINSTANCE = void*;
+          using FARPROC = void(*)();
           using LPVOID = void*;
           using LPCSTR = const char*;
           using LPSTR = char*;
-          using LPCWSTR = const char16_t*;
-          using LPWSTR = char16_t*;
+          using LPCWSTR = const WCHAR*;
+          using LPWSTR = WCHAR*;
           using UINT = unsigned int;
           using INT = int;
           using SIZE_T = size_t;
           using LONGLONG = int64_t;
           using ULONGLONG = uint64_t;
+
+          #define CP_UTF8 65001
 
           struct GUID {
             uint32_t Data1;
@@ -187,6 +232,7 @@ jobs:
           struct RECT { LONG left, top, right, bottom; };
           struct POINT { LONG x, y; };
           struct LARGE_INTEGER { LONGLONG QuadPart; };
+          struct PALETTEENTRY { BYTE peRed; BYTE peGreen; BYTE peBlue; BYTE peFlags; };
           struct CRITICAL_SECTION {
             void* DebugInfo;
             LONG LockCount;
@@ -195,6 +241,9 @@ jobs:
             HANDLE LockSemaphore;
             ULONG SpinCount;
           };
+
+          struct D3DKMT_CREATEDCFROMMEMORY { void* pMemory; };
+          struct D3DKMT_DESTROYDCFROMMEMORY { HANDLE hDc; };
 
           #define TRUE 1
           #define FALSE 0
@@ -206,6 +255,12 @@ jobs:
           #define __stdcall
           #define __cdecl
           #define FORCEINLINE inline
+
+          inline int WideCharToMultiByte(UINT, DWORD, LPCWSTR, int, LPSTR, int, LPCSTR, BOOL*) { return 0; }
+          inline int MultiByteToWideChar(UINT, DWORD, LPCSTR, int, LPWSTR, int) { return 0; }
+          inline HMODULE GetModuleHandleW(LPCWSTR) { return nullptr; }
+          inline HMODULE LoadLibraryA(LPCSTR) { return nullptr; }
+          inline FARPROC GetProcAddress(HMODULE, LPCSTR) { return nullptr; }
           EOF
 
           for h in objbase.h unknwn.h guiddef.h winnt.h winbase.h windef.h wingdi.h winuser.h shlobj.h; do

@@ -133,6 +133,105 @@ jobs:
           ls -la /tmp/ndk-stubs /tmp/ndk-bin
           echo "NDK_STUBS=/tmp/ndk-stubs" >> "$GITHUB_ENV"
 
+      - name: Create minimal Win32/COM/D3D9 header shims
+        run: |
+          mkdir -p /tmp/android-win-shims
+
+          cat > /tmp/android-win-shims/windows.h << 'EOF'
+          #pragma once
+          #include <cstdint>
+          #include <cstddef>
+          #include <cstring>
+
+          #ifndef WINAPI
+          #define WINAPI
+          #endif
+          #ifndef CALLBACK
+          #define CALLBACK
+          #endif
+
+          using DWORD = uint32_t;
+          using WORD = uint16_t;
+          using BYTE = uint8_t;
+          using BOOL = int32_t;
+          using LONG = int32_t;
+          using ULONG = uint32_t;
+          using HRESULT = int32_t;
+          using WCHAR = char16_t;
+          using HANDLE = void*;
+          using HWND = void*;
+          using HDC = void*;
+          using HMODULE = void*;
+          using HINSTANCE = void*;
+          using LPVOID = void*;
+          using LPCSTR = const char*;
+          using LPSTR = char*;
+          using LPCWSTR = const char16_t*;
+          using LPWSTR = char16_t*;
+          using UINT = unsigned int;
+          using INT = int;
+          using SIZE_T = size_t;
+          using LONGLONG = int64_t;
+          using ULONGLONG = uint64_t;
+
+          struct GUID {
+            uint32_t Data1;
+            uint16_t Data2;
+            uint16_t Data3;
+            uint8_t  Data4[8];
+          };
+          using IID = GUID;
+          using REFIID = const GUID&;
+          using REFCLSID = const GUID&;
+
+          struct RECT { LONG left, top, right, bottom; };
+          struct POINT { LONG x, y; };
+          struct LARGE_INTEGER { LONGLONG QuadPart; };
+          struct CRITICAL_SECTION {
+            void* DebugInfo;
+            LONG LockCount;
+            LONG RecursionCount;
+            HANDLE OwningThread;
+            HANDLE LockSemaphore;
+            ULONG SpinCount;
+          };
+
+          #define TRUE 1
+          #define FALSE 0
+          #define S_OK ((HRESULT)0L)
+          #define E_FAIL ((HRESULT)0x80004005L)
+          #define E_NOINTERFACE ((HRESULT)0x80004002L)
+          #define SUCCEEDED(hr) (((HRESULT)(hr)) >= 0)
+          #define FAILED(hr) (((HRESULT)(hr)) < 0)
+          #define __stdcall
+          #define __cdecl
+          #define FORCEINLINE inline
+          EOF
+
+          for h in objbase.h unknwn.h guiddef.h winnt.h winbase.h windef.h wingdi.h winuser.h shlobj.h; do
+            cat > "/tmp/android-win-shims/${h}" << 'EOF'
+          #pragma once
+          #include "windows.h"
+          EOF
+          done
+
+          cat > /tmp/android-win-shims/d3d9.h << 'EOF'
+          #pragma once
+          #include "windows.h"
+          struct IDirect3D9;
+          struct IDirect3DDevice9;
+          using D3DFORMAT = uint32_t;
+          using D3DPOOL = uint32_t;
+          #define D3D_SDK_VERSION 32
+          EOF
+
+          for h in d3d9types.h d3d9caps.h d3d11.h d3d11_1.h dxgi.h dxgi1_2.h dxgi1_3.h dxgi1_4.h dxgi1_5.h dxgi1_6.h d3dcommon.h; do
+            cat > "/tmp/android-win-shims/${h}" << 'EOF'
+          #pragma once
+          #include "d3d9.h"
+          EOF
+          done
+
       - name: Patch Windows-only library checks in meson.build
         working-directory: /tmp/dxvk-src
         run: |
@@ -183,8 +282,8 @@ jobs:
           endian = 'little'
 
           [built-in options]
-          c_args = ['-fPIC']
-          cpp_args = ['-fPIC', '-std=c++17']
+          c_args = ['-fPIC', '-isystem', '/tmp/android-win-shims']
+          cpp_args = ['-fPIC', '-std=c++17', '-isystem', '/tmp/android-win-shims']
           c_link_args = ['-L/tmp/ndk-stubs', '-Wl,--allow-shlib-undefined']
           cpp_link_args = ['-L/tmp/ndk-stubs', '-Wl,--allow-shlib-undefined']
           CROSS_EOF
