@@ -388,6 +388,11 @@ jobs:
 
           struct RECT { LONG left, top, right, bottom; };
           struct POINT { LONG x, y; };
+          struct SECURITY_ATTRIBUTES {
+            DWORD nLength;
+            void* lpSecurityDescriptor;
+            BOOL bInheritHandle;
+          };
           struct LARGE_INTEGER { LONGLONG QuadPart; };
           struct PALETTEENTRY { BYTE peRed; BYTE peGreen; BYTE peBlue; BYTE peFlags; };
           struct CRITICAL_SECTION {
@@ -426,13 +431,20 @@ jobs:
           #define TRUE 1
           #define FALSE 0
           #define S_OK ((HRESULT)0L)
+          #define S_FALSE ((HRESULT)1L)
           #define E_FAIL ((HRESULT)0x80004005L)
           #define E_NOINTERFACE ((HRESULT)0x80004002L)
+          #define E_INVALIDARG ((HRESULT)0x80070057L)
+          #define E_NOTIMPL ((HRESULT)0x80004001L)
+          #define DXGI_ERROR_MORE_DATA ((HRESULT)0x887A0021L)
+          #define DXGI_ERROR_NOT_FOUND ((HRESULT)0x887A0002L)
           #define SUCCEEDED(hr) (((HRESULT)(hr)) >= 0)
           #define FAILED(hr) (((HRESULT)(hr)) < 0)
           #define __stdcall
           #define __cdecl
           #define FORCEINLINE inline
+          #define MIDL_INTERFACE(x) struct
+          #define __uuidof(type) GUID{}
 
           inline BOOL AllocateLocallyUniqueId(PLUID luid) {
             if (!luid) return FALSE;
@@ -458,15 +470,38 @@ jobs:
           EOF
           done
 
-          cat > /tmp/android-win-shims/d3d9.h << 'EOF'
-          #pragma once
-          #include "windows.h"
-          struct IDirect3D9;
-          struct IDirect3DDevice9;
-          using D3DFORMAT = uint32_t;
-          using D3DPOOL = uint32_t;
-          #define D3D_SDK_VERSION 32
-          EOF
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          source_root = Path("/tmp/dxvk-src")
+          names = set()
+          for path in source_root.rglob("*"):
+              if path.suffix in (".h", ".cpp"):
+                  names.update(re.findall(r"\b(DXGI_FORMAT_[A-Z0-9_]+)\b", path.read_text(encoding="utf-8", errors="ignore")))
+          enum_entries = "\n".join(
+              f"  {name} = {i},"               for i, name in enumerate(sorted(n for n in names if n != "DXGI_FORMAT_UNKNOWN"))
+          )
+
+          Path("/tmp/android-win-shims/d3d9.h").write_text(
+              '#pragma once\n'
+              '#include "windows.h"\n'
+              'struct IDirect3D9;\n'
+              'struct IDirect3DDevice9;\n'
+              'using D3DFORMAT = uint32_t;\n'
+              'using D3DPOOL = uint32_t;\n'
+              'enum DXGI_FORMAT : uint32_t {\n'
+              '  DXGI_FORMAT_UNKNOWN = 0,\n'
+              + enum_entries + '\n};\n'
+              'struct DXGI_SAMPLE_DESC { UINT Count; UINT Quality; };\n'
+              'struct DXGI_FRAME_STATISTICS { UINT PresentCount; UINT PresentRefreshCount; uint64_t SyncRefreshCount; uint64_t SyncQPCTime; uint64_t SyncGPUTime; };\n'
+              'struct DXGI_GAMMA_CONTROL { struct { float Scale; float Offset; } ScaleOffset; struct { float Red; float Green; float Blue; } GammaCurve[1025]; };\n'
+              'enum D3D11_USAGE : uint32_t { D3D11_USAGE_DEFAULT = 0, D3D11_USAGE_IMMUTABLE = 1, D3D11_USAGE_DYNAMIC = 2, D3D11_USAGE_STAGING = 3 };\n'
+              'enum D3D11_TEXTURE_LAYOUT : uint32_t { D3D11_TEXTURE_LAYOUT_UNDEFINED = 0, D3D11_TEXTURE_LAYOUT_ROW_MAJOR = 1, D3D11_TEXTURE_LAYOUT_64K_STANDARD_SWIZZLE = 2 };\n'
+              '#define D3D_SDK_VERSION 32\n',
+              encoding="utf-8",
+          )
+          PY
 
           for h in d3d9types.h d3d9caps.h d3d11.h d3d11_1.h d3d11_2.h d3d11_3.h d3d11_4.h dxgi.h dxgi1_2.h dxgi1_3.h dxgi1_4.h dxgi1_5.h dxgi1_6.h d3dcommon.h; do
             cat > "/tmp/android-win-shims/${h}" << 'EOF'
