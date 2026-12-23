@@ -139,6 +139,11 @@ jobs:
           }
           EOF
 
+          cat > /tmp/android-win-shims/d3dcommon.h << 'EOF'
+          #pragma once
+          #include "d3d9.h"
+          EOF
+
           cat > src/util/util_gdi.cpp << 'EOF'
           #include "util_gdi.h"
 
@@ -192,6 +197,31 @@ jobs:
               txt = txt.replace('#include "../../d3d11/d3d11_interfaces.h"\n', "")
               txt = txt.replace('#include "../../dxgi/dxgi_interfaces.h"\n', "")
               guid_cpp.write_text(txt, encoding="utf-8")
+
+          d3d9_include = Path("src/d3d9/d3d9_include.h")
+          if d3d9_include.exists():
+              txt = d3d9_include.read_text(encoding="utf-8")
+              txt = re.sub(
+                  r'#ifndef _MSC_VER\n'
+                  r'typedef struct _D3DDEVINFO_RESOURCEMANAGER\n'
+                  r'\{\n.*?\n'
+                  r'#ifndef __WINE__\n'
+                  r'extern "C" WINUSERAPI WINBOOL WINAPI SetProcessDPIAware\(VOID\);\n'
+                  r'#endif\n'
+                  r'#endif',
+                  '#ifndef _MSC_VER\n'
+                  '#ifndef __ANDROID__\n'
+                  'typedef struct _D3DDEVINFO_RESOURCEMANAGER { char dummy; } D3DDEVINFO_RESOURCEMANAGER, *LPD3DDEVINFO_RESOURCEMANAGER;\n'
+                  '#endif\n'
+                  '#ifndef __WINE__\n'
+                  'extern "C" WINUSERAPI WINBOOL WINAPI SetProcessDPIAware(VOID);\n'
+                  '#endif\n'
+                  '#endif',
+                  txt,
+                  flags=re.S,
+                  count=1,
+              )
+              d3d9_include.write_text(txt, encoding="utf-8")
 
           # 2. Replace the SSE replaceNaN helper with a scalar implementation.
           vec_h = Path("src/util/util_vector.h")
@@ -380,6 +410,7 @@ jobs:
           using WORD = uint16_t;
           using BYTE = uint8_t;
           using BOOL = int32_t;
+          using VOID = void;
           using LONG = int32_t;
           using ULONG = uint32_t;
           using HRESULT = int32_t;
@@ -389,6 +420,7 @@ jobs:
           using HWND = void*;
           using HDC = void*;
           using HMONITOR = void*;
+          using HCURSOR = void*;
           using HMODULE = void*;
           using HINSTANCE = void*;
           using HKEY = void*;
@@ -509,6 +541,7 @@ jobs:
           #define DXGI_ERROR_NOT_FOUND ((HRESULT)0x887A0002L)
           #define SUCCEEDED(hr) (((HRESULT)(hr)) >= 0)
           #define FAILED(hr) (((HRESULT)(hr)) < 0)
+          #define MAKE_HRESULT(sev, fac, code) ((HRESULT)(((uint32_t)(sev) << 31) | ((uint32_t)(fac) << 16) | (uint32_t)(code)))
           #define __stdcall
           #define __cdecl
           #define FORCEINLINE inline
@@ -523,6 +556,9 @@ jobs:
           #define THIS
           #define THIS_
           #define PURE = 0
+          #define WINUSERAPI
+          #define __MSABI_LONG(x) x
+          #define interface struct
 
           inline BOOL AllocateLocallyUniqueId(PLUID luid) {
             if (!luid) return FALSE;
@@ -544,6 +580,7 @@ jobs:
           inline HANDLE CreateEventA(SECURITY_ATTRIBUTES*, BOOL, BOOL, LPCSTR) { return nullptr; }
           inline DWORD WaitForSingleObject(HANDLE, DWORD) { return WAIT_FAILED; }
           inline BOOL CloseHandle(HANDLE) { return FALSE; }
+          extern "C" inline BOOL SetProcessDPIAware() { return TRUE; }
           inline FARPROC GetProcAddress(HMODULE, LPCSTR) { return nullptr; }
           inline HMONITOR MonitorFromPoint(POINT, DWORD) { return nullptr; }
           inline BOOL GetMonitorInfoW(HMONITOR, MONITORINFO*) { return FALSE; }
@@ -567,7 +604,6 @@ jobs:
           done
 
           cp /usr/x86_64-w64-mingw32/include/d3d9*.h /tmp/android-win-shims/
-          cp /usr/x86_64-w64-mingw32/include/d3dcommon.h /tmp/android-win-shims/
           mv /tmp/android-win-shims/d3d9.h /tmp/android-win-shims/d3d9_sdk.h
           cat > /tmp/android-win-shims/d3d9.h << 'EOF'
           #pragma once
