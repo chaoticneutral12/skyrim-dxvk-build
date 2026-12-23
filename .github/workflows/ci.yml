@@ -490,6 +490,9 @@ jobs:
           #define CONST const
           #define MONITOR_DEFAULTTOPRIMARY 1
           #define ENUM_CURRENT_SETTINGS ((DWORD)-1)
+          #define DM_BITSPERPEL 0x00040000L
+          #define DM_PELSWIDTH 0x00080000L
+          #define DM_PELSHEIGHT 0x00100000L
           #define DM_DISPLAYFREQUENCY 0x00400000L
           #define DM_INTERLACED 0x00000002L
           #define DISPLAY_DEVICE_ATTACHED_TO_DESKTOP 0x00000001
