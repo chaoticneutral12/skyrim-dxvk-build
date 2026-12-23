@@ -241,6 +241,38 @@ jobs:
                   '}\n',
                   encoding="utf-8",
               )
+
+          fence_cpp = Path("src/dxvk/dxvk_fence.cpp")
+          if fence_cpp.exists():
+              txt = fence_cpp.read_text(encoding="utf-8")
+              txt = txt.replace(
+                  "    if (info.sharedHandle != INVALID_HANDLE_VALUE) {",
+                  "#ifdef _WIN32\n"
+                  "    if (info.sharedHandle != INVALID_HANDLE_VALUE) {",
+                  1,
+              )
+              txt = txt.replace(
+                  "    m_thread = dxvk::thread([this] { run(); });",
+                  "#endif\n\n"
+                  "    m_thread = dxvk::thread([this] { run(); });",
+                  1,
+              )
+              txt = txt.replace(
+                  "  HANDLE DxvkFence::sharedHandle() const {\n",
+                  "  HANDLE DxvkFence::sharedHandle() const {\n"
+                  "#ifndef _WIN32\n"
+                  "    return INVALID_HANDLE_VALUE;\n"
+                  "#else\n",
+                  1,
+              )
+              txt = txt.replace(
+                  "    return sharedHandle;\n  }\n}",
+                  "    return sharedHandle;\n"
+                  "#endif\n"
+                  "  }\n}",
+                  1,
+              )
+              fence_cpp.write_text(txt, encoding="utf-8")
           PY
 
           cat > src/util/util_luid.cpp << 'EOF'
@@ -445,6 +477,7 @@ jobs:
 
           #define TRUE 1
           #define FALSE 0
+          #define INVALID_HANDLE_VALUE ((HANDLE)(intptr_t)-1)
           #define S_OK ((HRESULT)0L)
           #define S_FALSE ((HRESULT)1L)
           #define E_FAIL ((HRESULT)0x80004005L)
