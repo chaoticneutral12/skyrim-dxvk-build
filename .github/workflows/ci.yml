@@ -1,7 +1,9 @@
 name: Build DXVK Android aarch64
 
 on:
-  workflow_dispatch:
+  push:
+    branches:
+      - main
 
 env:
   DXVK_VERSION: '1.10.3'
