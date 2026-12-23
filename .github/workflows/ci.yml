@@ -207,7 +207,7 @@ jobs:
           spin_h = Path("src/util/sync/sync_spinlock.h")
           if spin_h.exists():
               txt = spin_h.read_text(encoding="utf-8")
-              txt = txt.replace("_mm_pause();", "#if defined(__aarch64__) || defined(__arm__)\\n        asm volatile(\"yield\");\\n#else\\n        _mm_pause();\\n#endif")
+              txt = txt.replace("_mm_pause();", "asm volatile(\"yield\");")
               spin_h.write_text(txt, encoding="utf-8")
 
           # 4. Shared-resource metadata and KMT calls are Windows-only.
@@ -361,10 +361,24 @@ jobs:
             uint16_t Data2;
             uint16_t Data3;
             uint8_t  Data4[8];
+            bool operator==(const GUID& other) const {
+              return __builtin_memcmp(this, &other, sizeof(GUID)) == 0;
+            }
+            bool operator!=(const GUID& other) const {
+              return !(*this == other);
+            }
           };
           using IID = GUID;
           using REFIID = const GUID&;
           using REFCLSID = const GUID&;
+          using REFGUID = const GUID&;
+
+          struct IUnknown {
+            virtual HRESULT QueryInterface(REFIID, void**) = 0;
+            virtual ULONG AddRef() = 0;
+            virtual ULONG Release() = 0;
+            virtual ~IUnknown() = default;
+          };
 
           struct LUID {
             DWORD LowPart;
