@@ -422,6 +422,7 @@ jobs:
           using HDC = void*;
           using HMONITOR = void*;
           using HCURSOR = void*;
+          using HBITMAP = void*;
           using HMODULE = void*;
           using HINSTANCE = void*;
           using HKEY = void*;
@@ -440,6 +441,9 @@ jobs:
           using WINBOOL = BOOL;
           using SIZE_T = size_t;
           using LONG_PTR = intptr_t;
+          using LRESULT = LONG_PTR;
+          using WPARAM = uintptr_t;
+          using LPARAM = intptr_t;
           using LONGLONG = int64_t;
           using ULONGLONG = uint64_t;
 
@@ -460,6 +464,13 @@ jobs:
           #define E_POINTER ((HRESULT)0x80004003L)
           #define GWLP_WNDPROC (-4)
           #define GWLP_HINSTANCE (-6)
+          #define WM_NCCALCSIZE 0x0083
+          #define WM_DESTROY 0x0002
+          #define WM_ACTIVATEAPP 0x001C
+          #define WM_SIZE 0x0005
+          #define SWP_NOACTIVATE 0x0010
+          #define SWP_NOZORDER 0x0004
+          #define SW_MINIMIZE 6
 
           struct GUID {
             uint32_t Data1;
@@ -541,6 +552,15 @@ jobs:
             char DeviceKey[128];
           };
 
+          using WNDPROC = LRESULT (CALLBACK *)(HWND, UINT, WPARAM, LPARAM);
+          struct ICONINFO {
+            BOOL fIcon;
+            DWORD xHotspot;
+            DWORD yHotspot;
+            HBITMAP hbmMask;
+            HBITMAP hbmColor;
+          };
+
           struct D3DKMT_CREATEDCFROMMEMORY { void* pMemory; };
           struct D3DKMT_DESTROYDCFROMMEMORY { HANDLE hDc; };
 
@@ -602,6 +622,24 @@ jobs:
           inline BOOL GetMonitorInfoW(HMONITOR, MONITORINFO*) { return FALSE; }
           inline LONG ChangeDisplaySettingsExW(LPCWSTR, DEVMODEW*, HWND, DWORD, LPVOID) { return 0; }
           inline BOOL EnumDisplayDevicesA(LPCSTR, DWORD, DISPLAY_DEVICEA*, DWORD) { return FALSE; }
+          inline BOOL GetCursorPos(POINT*) { return FALSE; }
+          inline BOOL SetCursorPos(INT, INT) { return FALSE; }
+          inline HCURSOR SetCursor(HCURSOR cursor) { return cursor; }
+          inline HBITMAP CreateBitmap(INT, INT, UINT, UINT, const void*) { return nullptr; }
+          inline BOOL DestroyCursor(HCURSOR) { return TRUE; }
+          inline HCURSOR CreateIconIndirect(const ICONINFO*) { return nullptr; }
+          inline BOOL DeleteObject(HBITMAP) { return TRUE; }
+          inline BOOL IsWindowUnicode(HWND) { return FALSE; }
+          inline LRESULT DefWindowProcW(HWND, UINT, WPARAM, LPARAM) { return 0; }
+          inline LRESULT DefWindowProcA(HWND, UINT, WPARAM, LPARAM) { return 0; }
+          inline LRESULT CallWindowProcW(WNDPROC, HWND, UINT, WPARAM, LPARAM) { return 0; }
+          inline LRESULT CallWindowProcA(WNDPROC, HWND, UINT, WPARAM, LPARAM) { return 0; }
+          inline BOOL SetWindowPos(HWND, HWND, INT, INT, INT, INT, UINT) { return FALSE; }
+          inline BOOL IsWindowVisible(HWND) { return FALSE; }
+          inline BOOL ShowWindow(HWND, INT) { return FALSE; }
+          inline BOOL IsIconic(HWND) { return FALSE; }
+          inline BOOL PostMessageW(HWND, UINT, WPARAM, LPARAM) { return FALSE; }
+          inline DWORD GetCurrentThreadId() { return 0; }
           inline LSTATUS RegOpenKeyExA(HKEY, LPCSTR, DWORD, REGSAM, HKEY*) { return 1; }
           inline LSTATUS RegQueryValueExA(HKEY, LPCSTR, DWORD*, DWORD*, BYTE*, DWORD*) { return 1; }
           inline LSTATUS RegNotifyChangeKeyValue(HKEY, BOOL, DWORD, HANDLE, BOOL) { return 1; }
