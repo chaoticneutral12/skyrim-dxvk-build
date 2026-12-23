@@ -454,6 +454,7 @@ jobs:
           #define WAIT_OBJECT_0 0
           #define WAIT_TIMEOUT 258
           #define WAIT_FAILED 0xFFFFFFFF
+          #define E_POINTER ((HRESULT)0x80004003L)
           #define GWLP_WNDPROC (-4)
           #define GWLP_HINSTANCE (-6)
 
