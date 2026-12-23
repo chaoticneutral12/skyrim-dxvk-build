@@ -150,68 +150,89 @@ jobs:
           from pathlib import Path
           import re
 
-          # 1. Guard includes & x86 SIMD in src/util/util_bit.h
+          # 1. Replace x86-only bit and SIMD helpers on Android/ARM64.
           bit_h = Path("src/util/util_bit.h")
           if bit_h.exists():
               txt = bit_h.read_text(encoding="utf-8")
-              guard_open = "#if defined(_M_X64) || defined(__x86_64__) || defined(_M_IX86) || defined(__i386__)\n"
-              guard_close = "\n#endif\n"
-              for hdr in ("<x86intrin.h>", "<immintrin.h>", "<intrin.h>"):
-                  target = f"#include {hdr}"
-                  if target in txt and guard_open not in txt:
-                      txt = txt.replace(target, f"{guard_open}{target}{guard_close}")
-
-              # Replace __asm__ blocks with portable fallback when not x86/x64
               txt = re.sub(
-                  r"__asm__\s*(?:volatile)?\s*\([^;]*\);",
-                  "/* android-arm64-stub */",
+                  r'#ifndef _MSC_VER\n.*?#else\n#include <intrin\.h>\n#endif\n',
+                  '#if defined(__x86_64__) || defined(__i386__) || defined(_M_X64) || defined(_M_IX86)\n#ifndef _MSC_VER\n#include <x86intrin.h>\n#else\n#include <intrin.h>\n#endif\n#endif\n',
                   txt,
                   flags=re.S,
+                  count=1,
               )
-
-              # Guard __m128i / _mm_ helpers inside util_bit.h
-              arm_helper = """
-          #if !(defined(_M_X64) || defined(__x86_64__) || defined(_M_IX86) || defined(__i386__))
-          #include <cstring>
-          namespace dxvk::bit {
-            inline uint32_t tzcnt(uint32_t n) { return n ? static_cast<uint32_t>(__builtin_ctz(n)) : 32u; }
-            inline uint64_t tzcnt(uint64_t n) { return n ? static_cast<uint64_t>(__builtin_ctzll(n)) : 64u; }
-          }
-          #endif
-          """
-              if "__m128i" in txt and "android-arm64-stub" in txt:
-                  txt = re.sub(
-                      r"(__m128i\s+eq[01]?\s*=\s*_mm_[^;]*;)",
-                      r"/* \1 */",
-                      txt,
-                  )
-                  txt = txt.replace("reinterpret_cast<const __m128i*>", "reinterpret_cast<const uint8_t*>")
-                  txt = txt.replace("__m128i", "uint64_t")
-                  txt = txt.replace("_mm_cmpeq_epi8", "/* _mm_cmpeq_epi8 */ 0")
-                  txt = txt.replace("_mm_and_si128", "/* _mm_and_si128 */ 0")
-                  txt = txt + arm_helper
+              txt = re.sub(
+                  r'  inline uint32_t tzcnt\(uint32_t n\) \{.*?\n  \}\n\n  inline uint32_t bsf',
+                  '  inline uint32_t tzcnt(uint32_t n) {\n'
+                  '    return n ? static_cast<uint32_t>(__builtin_ctz(n)) : 32u;\n'
+                  '  }\n\n'
+                  '  inline uint32_t bsf',
+                  txt,
+                  flags=re.S,
+                  count=1,
+              )
+              txt = re.sub(
+                  r'  template<typename T>\n  bool bcmpeq\(const T\* a, const T\* b\) \{.*?^  \}\n',
+                  '  template<typename T>\n'
+                  '  bool bcmpeq(const T* a, const T* b) {\n'
+                  '    static_assert(alignof(T) >= 16);\n'
+                  '    return !std::memcmp(a, b, sizeof(T));\n'
+                  '  }\n',
+                  txt,
+                  flags=re.M | re.S,
+                  count=1,
+              )
 
               bit_h.write_text(txt, encoding="utf-8")
 
-          # 2. Guard __m128 / _mm_* in src/util/util_vector.h for non-x86
+          # 2. Replace the SSE replaceNaN helper with a scalar implementation.
           vec_h = Path("src/util/util_vector.h")
           if vec_h.exists():
               txt = vec_h.read_text(encoding="utf-8")
-              if "__m128" in txt and "#ifndef DXVK_ANDROID_VEC_GUARD" not in txt:
-                  guard = """
-          #if !(defined(_M_X64) || defined(__x86_64__) || defined(_M_IX86) || defined(__i386__))
-          #define DXVK_ANDROID_VEC_GUARD
-          using __m128 = float[4];
-          inline void _mm_load_ps_stub(float* dst, const float* src) {
-            for (int i = 0; i < 4; ++i) dst[i] = src[i];
-          }
-          #endif
-          """
-                  txt = txt.replace("__m128 value = _mm_load_ps(a.data);", "__m128 value{}; _mm_load_ps_stub(value, a.data);")
-                  txt = txt.replace("__m128 mask = _mm_cmpeq_ps(value, value);", "__m128 mask{};")
-                  txt = txt.replace("_mm_load_ps", "_mm_load_ps_stub")
-                  txt = guard + txt
-                  vec_h.write_text(txt, encoding="utf-8")
+              txt = re.sub(
+                  r'  inline Vector4 replaceNaN\(Vector4 a\) \{.*?\n  \}\n',
+                  '  inline Vector4 replaceNaN(Vector4 a) {\n'
+                  '    Vector4 result;\n'
+                  '    for (uint32_t i = 0; i < 4; ++i)\n'
+                  '      result.data[i] = (a.data[i] != a.data[i]) ? 0.0f : a.data[i];\n'
+                  '    return result;\n'
+                  '  }\n',
+                  txt,
+                  flags=re.S,
+                  count=1,
+              )
+              vec_h.write_text(txt, encoding="utf-8")
+
+          # 3. Remove the remaining _mm_pause dependency on ARM.
+          spin_h = Path("src/util/sync/sync_spinlock.h")
+          if spin_h.exists():
+              txt = spin_h.read_text(encoding="utf-8")
+              txt = txt.replace("_mm_pause();", "#if defined(__aarch64__) || defined(__arm__)\\n        asm volatile(\"yield\");\\n#else\\n        _mm_pause();\\n#endif")
+              spin_h.write_text(txt, encoding="utf-8")
+
+          # 4. Shared-resource metadata and KMT calls are Windows-only.
+          shared_h = Path("src/util/util_shared_res.h")
+          shared_cpp = Path("src/util/util_shared_res.cpp")
+          if shared_h.exists():
+              txt = shared_h.read_text(encoding="utf-8")
+              txt = txt.replace("      DXGI_FORMAT      Format;", "      uint32_t         Format;")
+              txt = txt.replace("      DXGI_SAMPLE_DESC SampleDesc;", "      struct { uint32_t Count; uint32_t Quality; } SampleDesc;")
+              txt = txt.replace("      D3D11_USAGE      Usage;", "      uint32_t         Usage;")
+              txt = txt.replace("      D3D11_TEXTURE_LAYOUT TextureLayout;", "      uint32_t         TextureLayout;")
+              shared_h.write_text(txt, encoding="utf-8")
+          if shared_cpp.exists():
+              shared_cpp.write_text(
+                  '#include "util_shared_res.h"\n\n'
+                  'namespace dxvk {\n'
+                  '  HANDLE openKmtHandle(HANDLE) { return nullptr; }\n'
+                  '  bool setSharedMetadata(HANDLE, void*, uint32_t) { return false; }\n'
+                  '  bool getSharedMetadata(HANDLE, void*, uint32_t, uint32_t* size) {\n'
+                  '    if (size) *size = 0;\n'
+                  '    return false;\n'
+                  '  }\n'
+                  '}\n',
+                  encoding="utf-8",
+              )
           PY
 
           cat > src/util/util_luid.cpp << 'EOF'
