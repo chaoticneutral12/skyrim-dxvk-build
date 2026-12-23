@@ -273,6 +273,18 @@ jobs:
                   1,
               )
               fence_cpp.write_text(txt, encoding="utf-8")
+
+          state_cache_cpp = Path("src/dxvk/dxvk_state_cache.cpp")
+          if state_cache_cpp.exists():
+              txt = state_cache_cpp.read_text(encoding="utf-8")
+              txt = txt.replace(
+                  "        m_workerThreads[i].set_priority(ThreadPriority::Lowest);",
+                  "#ifdef _WIN32\n"
+                  "        m_workerThreads[i].set_priority(ThreadPriority::Lowest);\n"
+                  "#endif",
+                  1,
+              )
+              state_cache_cpp.write_text(txt, encoding="utf-8")
           PY
 
           cat > src/util/util_luid.cpp << 'EOF'
