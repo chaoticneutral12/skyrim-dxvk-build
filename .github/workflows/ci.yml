@@ -186,6 +186,13 @@ jobs:
 
               bit_h.write_text(txt, encoding="utf-8")
 
+          guid_cpp = Path("src/util/com/com_guid.cpp")
+          if guid_cpp.exists():
+              txt = guid_cpp.read_text(encoding="utf-8")
+              txt = txt.replace('#include "../../d3d11/d3d11_interfaces.h"\n', "")
+              txt = txt.replace('#include "../../dxgi/dxgi_interfaces.h"\n', "")
+              guid_cpp.write_text(txt, encoding="utf-8")
+
           # 2. Replace the SSE replaceNaN helper with a scalar implementation.
           vec_h = Path("src/util/util_vector.h")
           if vec_h.exists():
@@ -471,45 +478,39 @@ jobs:
           EOF
           done
 
-          python3 - <<'PY'
-          from pathlib import Path
-          import re
+          cp /usr/x86_64-w64-mingw32/include/d3d9*.h /tmp/android-win-shims/
+          cp /usr/x86_64-w64-mingw32/include/d3dcommon.h /tmp/android-win-shims/
+          mv /tmp/android-win-shims/d3d9.h /tmp/android-win-shims/d3d9_sdk.h
+          cat > /tmp/android-win-shims/d3d9.h << 'EOF'
+          #pragma once
+          #ifndef _WIN32
+          #define DXVK_UNDEFINE_WIN32
+          #define _WIN32 1
+          #endif
+          #include "d3d9_sdk.h"
+          #ifdef DXVK_UNDEFINE_WIN32
+          #undef _WIN32
+          #undef DXVK_UNDEFINE_WIN32
+          #endif
+          EOF
 
-          source_root = Path("/tmp/dxvk-src")
-          names = set()
-          for path in source_root.rglob("*"):
-              if path.suffix in (".h", ".cpp"):
-                  names.update(re.findall(r"\b(DXGI_FORMAT_[A-Z0-9_]+)\b", path.read_text(encoding="utf-8", errors="ignore")))
-          enum_entries = "\n".join(
-              f"  {name} = {i},"               for i, name in enumerate(sorted(n for n in names if n != "DXGI_FORMAT_UNKNOWN"))
-          )
-
-          Path("/tmp/android-win-shims/d3d9.h").write_text(
-              '#pragma once\n'
-              '#include "windows.h"\n'
-              'struct IDirect3D9;\n'
-              'struct IDirect3DDevice9;\n'
-              'using D3DFORMAT = uint32_t;\n'
-              'using D3DPOOL = uint32_t;\n'
-              'enum DXGI_FORMAT : uint32_t {\n'
-              '  DXGI_FORMAT_UNKNOWN = 0,\n'
-              + enum_entries + '\n};\n'
-              'struct DXGI_SAMPLE_DESC { UINT Count; UINT Quality; };\n'
-              'struct DXGI_FRAME_STATISTICS { UINT PresentCount; UINT PresentRefreshCount; uint64_t SyncRefreshCount; uint64_t SyncQPCTime; uint64_t SyncGPUTime; };\n'
-              'struct DXGI_GAMMA_CONTROL { struct { float Scale; float Offset; } ScaleOffset; struct { float Red; float Green; float Blue; } GammaCurve[1025]; };\n'
-              'enum D3D11_USAGE : uint32_t { D3D11_USAGE_DEFAULT = 0, D3D11_USAGE_IMMUTABLE = 1, D3D11_USAGE_DYNAMIC = 2, D3D11_USAGE_STAGING = 3 };\n'
-              'enum D3D11_TEXTURE_LAYOUT : uint32_t { D3D11_TEXTURE_LAYOUT_UNDEFINED = 0, D3D11_TEXTURE_LAYOUT_ROW_MAJOR = 1, D3D11_TEXTURE_LAYOUT_64K_STANDARD_SWIZZLE = 2 };\n'
-              '#define D3D_SDK_VERSION 32\n',
-              encoding="utf-8",
-          )
-          PY
-
-          for h in d3d9types.h d3d9caps.h d3d11.h d3d11_1.h d3d11_2.h d3d11_3.h d3d11_4.h dxgi.h dxgi1_2.h dxgi1_3.h dxgi1_4.h dxgi1_5.h dxgi1_6.h d3dcommon.h; do
+          for h in d3d11.h d3d11_2.h d3d11_3.h d3d11_4.h dxgi.h dxgi1_2.h dxgi1_3.h dxgi1_4.h dxgi1_5.h dxgi1_6.h; do
             cat > "/tmp/android-win-shims/${h}" << 'EOF'
           #pragma once
           #include "d3d9.h"
           EOF
           done
+
+          cat > /tmp/android-win-shims/d3d11_1.h << 'EOF'
+          #pragma once
+          #include "d3d9.h"
+          struct ID3DUserDefinedAnnotation : IUnknown {
+            virtual INT STDMETHODCALLTYPE BeginEvent(LPCWSTR Name) = 0;
+            virtual INT STDMETHODCALLTYPE EndEvent() = 0;
+            virtual void STDMETHODCALLTYPE SetMarker(LPCWSTR Name) = 0;
+            virtual BOOL STDMETHODCALLTYPE GetStatus() = 0;
+          };
+          EOF
 
       - name: Patch Windows-only library checks in meson.build
         working-directory: /tmp/dxvk-src
@@ -561,8 +562,8 @@ jobs:
           endian = 'little'
 
           [built-in options]
-          c_args = ['-fPIC', '-fdeclspec', '-fms-extensions', '-idirafter', '/usr/x86_64-w64-mingw32/include', '-isystem', '/tmp/android-sdl2-shim']
-          cpp_args = ['-fPIC', '-std=c++17', '-fdeclspec', '-fms-extensions', '-idirafter', '/usr/x86_64-w64-mingw32/include', '-isystem', '/tmp/android-sdl2-shim', '-I/tmp/dxvk-src/include/native', '-I/tmp/dxvk-src/include/native/wsi']
+          c_args = ['-fPIC', '-fdeclspec', '-fms-extensions', '-isystem', '/tmp/android-win-shims', '-isystem', '/tmp/android-sdl2-shim']
+          cpp_args = ['-fPIC', '-std=c++17', '-fdeclspec', '-fms-extensions', '-isystem', '/tmp/android-win-shims', '-isystem', '/tmp/android-sdl2-shim', '-I/tmp/dxvk-src/include/native', '-I/tmp/dxvk-src/include/native/wsi']
           c_link_args = ['-L/tmp/ndk-stubs', '-lvulkan', '-Wl,--allow-shlib-undefined']
           cpp_link_args = ['-L/tmp/ndk-stubs', '-lvulkan', '-Wl,--allow-shlib-undefined']
           CROSS_EOF
@@ -573,6 +574,9 @@ jobs:
           meson setup build \
             --cross-file /tmp/android_cross.txt \
             --buildtype=release \
+            -Denable_d3d10=false \
+            -Denable_d3d11=false \
+            -Denable_dxgi=false \
             --wipe
 
       - name: Build DXVK
