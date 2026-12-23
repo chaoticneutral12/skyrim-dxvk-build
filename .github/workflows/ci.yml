@@ -354,7 +354,9 @@ jobs:
           using LPCWSTR = const WCHAR*;
           using LPWSTR = WCHAR*;
           using UINT = unsigned int;
+          using UINT64 = uint64_t;
           using INT = int;
+          using WINBOOL = BOOL;
           using SIZE_T = size_t;
           using LONGLONG = int64_t;
           using ULONGLONG = uint64_t;
@@ -453,6 +455,8 @@ jobs:
           #define FORCEINLINE inline
           #define MIDL_INTERFACE(x) struct
           #define __uuidof(type) GUID{}
+          #define DEFINE_GUID(name, ...) extern const GUID name
+          #define __CRT_UUID_DECL(...)
 
           inline BOOL AllocateLocallyUniqueId(PLUID luid) {
             if (!luid) return FALSE;
