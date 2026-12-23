@@ -115,14 +115,22 @@ jobs:
             grep -n "vulkan-1" meson.build || true
           fi
 
-      - name: Create Android stubs for Windows-only libs
+      - name: Create Android stubs for Windows-only libs and tools
         run: |
           NDK_BIN="/tmp/android-ndk-${ANDROID_NDK_VERSION}/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          mkdir -p /tmp/ndk-stubs
+          mkdir -p /tmp/ndk-stubs /tmp/ndk-bin
+
           for lib in d3d9 dxgi d3d11 dxguid d3dcompiler_43 d3dcompiler_47 dxbc; do
             "$NDK_BIN/llvm-ar" rcs "/tmp/ndk-stubs/lib${lib}.a"
           done
-          ls -la /tmp/ndk-stubs
+
+          cat > /tmp/ndk-bin/windres << 'EOF'
+          #!/usr/bin/env bash
+          exit 0
+          EOF
+          chmod +x /tmp/ndk-bin/windres
+
+          ls -la /tmp/ndk-stubs /tmp/ndk-bin
           echo "NDK_STUBS=/tmp/ndk-stubs" >> "$GITHUB_ENV"
 
       - name: Patch Windows-only library checks in meson.build
@@ -166,6 +174,7 @@ jobs:
           cpp = '${TOOLCHAIN}/aarch64-linux-android${ANDROID_API}-clang++'
           ar = '${TOOLCHAIN}/llvm-ar'
           strip = '${TOOLCHAIN}/llvm-strip'
+          windres = '/tmp/ndk-bin/windres'
 
           [host_machine]
           system = 'android'
