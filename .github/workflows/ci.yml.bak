@@ -115,6 +115,45 @@ jobs:
             grep -n "vulkan-1" meson.build || true
           fi
 
+      - name: Create Android stubs for Windows-only libs
+        run: |
+          NDK_BIN="/tmp/android-ndk-${ANDROID_NDK_VERSION}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          mkdir -p /tmp/ndk-stubs
+          for lib in d3d9 dxgi d3d11 dxguid; do
+            "$NDK_BIN/llvm-ar" rcs "/tmp/ndk-stubs/lib${lib}.a"
+          done
+          ls -la /tmp/ndk-stubs
+          echo "NDK_STUBS=/tmp/ndk-stubs" >> "$GITHUB_ENV"
+
+      - name: Patch Windows-only library checks in meson.build
+        working-directory: /tmp/dxvk-src
+        run: |
+          sed -n '60,78p' meson.build || true
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          targets = ("d3d9", "dxgi", "d3d11", "dxguid")
+          pattern = re.compile(r"find_library\(\s*['\"](" + "|".join(targets) + r")['\"][^)]*\)")
+
+          for path in Path(".").rglob("meson.build"):
+              lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+              changed = False
+              out = []
+              for line in lines:
+                  if pattern.search(line):
+                      lhs = line.split("=", 1)[0].strip() if "=" in line else ""
+                      out.append(f"# android-stub: {line}")
+                      if lhs:
+                          out.append(f"{lhs} = declare_dependency()\n")
+                      changed = True
+                  else:
+                      out.append(line)
+              if changed:
+                  path.write_text("".join(out), encoding="utf-8")
+                  print(f"Patched: {path}")
+          PY
+
       - name: Create meson cross-compile file
         run: |
           NDK_DIR="/tmp/android-ndk-${ANDROID_NDK_VERSION}"
@@ -135,8 +174,8 @@ jobs:
           [built-in options]
           c_args = ['-fPIC']
           cpp_args = ['-fPIC', '-std=c++17']
-          c_link_args = ['-Wl,--allow-shlib-undefined']
-          cpp_link_args = ['-Wl,--allow-shlib-undefined']
+          c_link_args = ['-L/tmp/ndk-stubs', '-Wl,--allow-shlib-undefined']
+          cpp_link_args = ['-L/tmp/ndk-stubs', '-Wl,--allow-shlib-undefined']
           CROSS_EOF
 
       - name: Configure meson
