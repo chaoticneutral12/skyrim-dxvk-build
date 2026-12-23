@@ -561,8 +561,8 @@ jobs:
           endian = 'little'
 
           [built-in options]
-          c_args = ['-fPIC', '-D_WIN32', '-fdeclspec', '-fms-extensions', '-idirafter', '/usr/x86_64-w64-mingw32/include', '-isystem', '/tmp/android-sdl2-shim']
-          cpp_args = ['-fPIC', '-std=c++17', '-D_WIN32', '-fdeclspec', '-fms-extensions', '-idirafter', '/usr/x86_64-w64-mingw32/include', '-isystem', '/tmp/android-sdl2-shim', '-I/tmp/dxvk-src/include/native', '-I/tmp/dxvk-src/include/native/wsi']
+          c_args = ['-fPIC', '-fdeclspec', '-fms-extensions', '-idirafter', '/usr/x86_64-w64-mingw32/include', '-isystem', '/tmp/android-sdl2-shim']
+          cpp_args = ['-fPIC', '-std=c++17', '-fdeclspec', '-fms-extensions', '-idirafter', '/usr/x86_64-w64-mingw32/include', '-isystem', '/tmp/android-sdl2-shim', '-I/tmp/dxvk-src/include/native', '-I/tmp/dxvk-src/include/native/wsi']
           c_link_args = ['-L/tmp/ndk-stubs', '-lvulkan', '-Wl,--allow-shlib-undefined']
           cpp_link_args = ['-L/tmp/ndk-stubs', '-lvulkan', '-Wl,--allow-shlib-undefined']
           CROSS_EOF
